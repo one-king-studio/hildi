@@ -1,0 +1,224 @@
+program tui_form_demo;
+{ A runnable playground for the form widgets, so their behaviour can be SEEN
+  rather than read off a test name.
+
+  What it shows, and what to try:
+
+    - a TForm inside a TModal: the frame, the title and the fixed CTA footer all
+      belong to TModal, so this dialog is the form and nothing else
+    - TAB / Up / Down move between fields
+    - typing edits the focused field; LEFT / RIGHT cycle a pick
+    - empty a required field and press ENTER: the field draws its own error and
+      the form refuses to submit
+    - the secret field masks what you type; ctrl+x clears it
+    - the number field reflects ABSENT when empty and a value when you type 0 -
+      the distinction the tri-state rules exist for
+    - a successful submit prints the name/value mapping in the box behind, in
+      registration order
+
+  Run with `make form-demo`. It builds against src/tui/** alone, no app unit, so
+  it is also an isolation check. }
+
+{$mode delphi}{$H+}{$codepage utf8}
+
+uses
+  {$ifdef unix}cthreads, cwstring,{$endif}
+  SysUtils,
+  TUIBase, TUIInput, TUISurface, TUITheme, TUIWidget, TUIApp,
+  TUISurfaceVideo, TUIInputTerminal,
+  TUIWidgetsPanel, TUIWidgetsText, TUIWidgetsModal, TUIWidgetsForm;
+
+type
+  { The dialog: a TModal whose content is a TForm. That split is the whole point
+    of the design - the frame is not the form's business. }
+  TFormDemoModal = class(TModal)
+  private
+    FForm: TForm;
+    FStatus: string;
+    procedure Build;
+    procedure HandleSubmit(const AValues: TFieldValueArray);
+    procedure HandleInvalid;
+  protected
+    procedure ContentWidthChanged(AWidth: Integer); override;
+    procedure ArrangeContent(const AInner: TRect); override;
+    procedure RenderContent(const S: ISurface); override;
+    procedure FooterClicked(const AKey: string); override;
+  public
+    constructor Create(const ATheme: TTheme);
+    function Form: TForm;
+    property Status: string read FStatus write FStatus;
+  end;
+
+constructor TFormDemoModal.Create(const ATheme: TTheme);
+begin
+  inherited Create(ATheme, nil, False);
+  SetTitle(' Provider ');
+  Build;
+  SetFooter('enter save   ctrl+x clear key   esc cancel');
+end;
+
+procedure TFormDemoModal.Build;
+var
+  T: TTextField;
+  P: TPickField;
+  S: TSecretField;
+  N: TNumberField;
+begin
+  FForm := TForm.Create(Theme);
+  FForm.OnSubmit := HandleSubmit;
+  FForm.OnInvalid := HandleInvalid;
+
+  T := TTextField.Create(FForm, 'name');
+  T.LabelText := 'name';
+  T.Required := True;
+
+  P := TPickField.Create(FForm, 'provider');
+  P.LabelText := 'provider';
+  P.SetItems(['fireworks', 'openrouter', 'openai']);
+
+  S := TSecretField.Create(FForm, 'key');
+  S.LabelText := 'key';
+  S.SetValue('sk-do-not-share-this');
+
+  T := TTextField.Create(FForm, 'model');
+  T.LabelText := 'model';
+
+  N := TNumberField.Create(FForm, 'temperature');
+  N.LabelText := 'temperature';
+  N.SetMin(0);
+  N.SetMax(2);
+end;
+
+procedure TFormDemoModal.HandleSubmit(const AValues: TFieldValueArray);
+var
+  I: Integer;
+  Rep: string;
+begin
+  Rep := 'saved:' + LineEnding;
+  for I := 0 to High(AValues) do
+    Rep := Rep + '  ' + AValues[I].Name + ' = "' + AValues[I].Value + '"'
+      + LineEnding;
+  FStatus := Rep;
+end;
+
+procedure TFormDemoModal.HandleInvalid;
+begin
+  FStatus := 'not saved - a field is invalid; see the reason beside it';
+end;
+
+procedure TFormDemoModal.ContentWidthChanged(AWidth: Integer);
+begin
+  if FForm <> nil then
+    FForm.Arrange(InnerRect);
+end;
+
+procedure TFormDemoModal.ArrangeContent(const AInner: TRect);
+begin
+  if FForm <> nil then
+    FForm.Arrange(AInner);
+end;
+
+procedure TFormDemoModal.RenderContent(const S: ISurface);
+var
+  Inner: TRect;
+  I: Integer;
+  W: Integer;
+  C: TCell;
+  Line: string;
+  Y: Integer;
+begin
+  Inner := InnerRect;
+  if (Inner.W <= 0) or (Inner.H <= 0) then
+    Exit;
+  if FForm <> nil then
+    FForm.Render(S);
+
+  { The status panel, under the fields. Drawn here rather than as a field because
+    it reports the FORM's verdict, not any one field's. }
+  Y := Inner.Y + FForm.FieldCount + 1;
+  if Y >= Inner.Y + Inner.H then
+    Exit;
+  W := 0;
+  for I := 1 to Length(FStatus) do
+  begin
+    if FStatus[I] = #10 then
+    begin
+      Inc(Y);
+      W := 0;
+      if Y >= Inner.Y + Inner.H then
+        Exit;
+      Continue;
+    end;
+    if W >= Inner.W then
+      Continue;
+    C := Default(TCell);
+    Line := Copy(FStatus, I, 1);
+    C.Ch := UnicodeString(Line);
+    C.Attr := DefaultAttr;
+    S.Put(Inner.X + W, Y, C);
+    Inc(W);
+  end;
+end;
+
+procedure TFormDemoModal.FooterClicked(const AKey: string);
+begin
+  if AKey = 'enter' then
+    FForm.Submit
+  else if AKey = 'esc' then
+    Visible := False;
+end;
+
+function TFormDemoModal.Form: TForm;
+begin
+  Result := FForm;
+end;
+
+{ --- app ---------------------------------------------------------------- }
+
+var
+  Theme: TTheme;
+  Surface: TSurfaceVideo;
+  Input: TInputSourceTerminal;
+  App: TTuiApp;
+  Base: TContainer;
+  Dlg: TFormDemoModal;
+  Wrap: TContainer;
+  Bounds: TRect;
+
+begin
+  Theme := DarkTheme;
+  Surface := TSurfaceVideo.Create;
+  Input := TInputSourceTerminal.Create;
+
+  Dlg := TFormDemoModal.Create(Theme);
+  Dlg.Visible := True;
+
+  { A BLANK base: this demo is the dialog, and a dimmed empty page behind it is
+    what shows the plane actually working. }
+  Base := TContainer.Create([Fill(1)], [Fill(1)]);
+
+  { Centre the dialog in a 3x3 fill grid, so it sits in the middle whatever the
+    terminal size. The modal measures itself to 80% of the height; the Wrap cell
+    is Auto so it gets exactly that. }
+  Wrap := TContainer.Create([Fill(1), Auto, Fill(1)], [Fill(1), Auto, Fill(1)]);
+  Wrap.Add(Dlg, 1, 1);
+
+  App := TTuiApp.Create(Surface, Input, Base, 16);
+  try
+    { A modal PLANE, not a child of the base tree: that is what dims the page
+      behind it and traps input. The plane's root is arranged by the caller. }
+    App.PushPlane(TPlane.Create(Wrap, True, True));
+
+    Bounds := Default(TRect);
+    Bounds.W := 62;
+    Bounds.H := 20;
+    Wrap.Arrange(Bounds);
+
+    while App.Step do
+      ;
+  finally
+    App.Free;
+    Input := nil;
+    Surface := nil;
+  end;
+end.

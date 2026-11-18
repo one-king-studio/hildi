@@ -175,7 +175,7 @@ FUZZY_SRCS := $(wildcard $(SRC)/fuzzy/*.pas)
 FILEIGNORE_SRCS := $(wildcard $(SRC)/fileignore/*.pas)
 TEST_SRCS := $(wildcard $(TESTS)/*.pas)
 
-.PHONY: library-demo all test test-leak watch check release clean help libsqlite libmbedtls deps store-demo agent-cli release-agent-cli release-tui release-agent tui-agent-release tui-demo widgets-demo layout-demo headless-agent tui-agent bench perf agents agent-% mcp-smoke mcp-probe boundary-ratchet boundary-report store-standalone agent-standalone smoke smoke-list async-standalone async-bench async-freeze async-examples probe heap-report
+.PHONY: library-demo form-demo all test test-leak watch check release clean help libsqlite libmbedtls deps store-demo agent-cli release-agent-cli release-tui release-agent tui-agent-release tui-demo widgets-demo layout-demo headless-agent tui-agent bench perf agents agent-% mcp-smoke mcp-probe boundary-ratchet boundary-report store-standalone agent-standalone smoke smoke-list async-standalone async-bench async-freeze async-examples probe heap-report
 
 # Fetch and verify every vendored dependency. The README tells a new contributor
 # to run this first, and it used to be a silent no-op: there was no `deps` rule,
@@ -292,6 +292,15 @@ library-demo: $(DEBUG_BIN)/tui-library-demo
 	$(DEBUG_BIN)/tui-library-demo
 
 $(DEBUG_BIN)/tui-library-demo: $(EXAMPLES)/tui_library_demo.pas $(TUILIB_SRCS)
+	@mkdir -p $(DEBUG_BIN) $(DBGUNITS)
+	$(FPC) $(FPCARGS) $(DEBUG) -Fu$(SRC)/tui/core -Fu$(SRC)/tui/terminal -Fu$(SRC)/fuzzy -Fu$(SRC)/tui/widgets -FU$(DBGUNITS) -FE$(DEBUG_BIN) -o$@ $<
+
+# A playground for the form widgets: type, watch validation, submit. Builds
+# against src/tui/** alone, so it is an isolation check as well as a demo.
+form-demo: $(DEBUG_BIN)/tui-form-demo
+	$(DEBUG_BIN)/tui-form-demo
+
+$(DEBUG_BIN)/tui-form-demo: $(EXAMPLES)/tui_form_demo.pas $(TUILIB_SRCS)
 	@mkdir -p $(DEBUG_BIN) $(DBGUNITS)
 	$(FPC) $(FPCARGS) $(DEBUG) -Fu$(SRC)/tui/core -Fu$(SRC)/tui/terminal -Fu$(SRC)/fuzzy -Fu$(SRC)/tui/widgets -FU$(DBGUNITS) -FE$(DEBUG_BIN) -o$@ $<
 
