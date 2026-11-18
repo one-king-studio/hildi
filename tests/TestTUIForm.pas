@@ -78,6 +78,11 @@ type
     procedure TestFormLaysFieldsTwoRowsEachFullWidth;
     procedure TestCaretIsInertUntilFocused;
 
+    { Textarea }
+    procedure TestTextAreaTakesMoreRowsThanATextField;
+    procedure TestTextAreaHoldsMultipleLines;
+    procedure TestTextAreaRequired;
+
     { Focus }
     procedure TestFocusMovesBetweenFields;
 
@@ -653,6 +658,64 @@ begin
     AssertFalse('the unfocused field has no caret', B.Edit.Active);
     A.Focused := True;
     AssertTrue('the focused field has one', A.Edit.Active);
+  finally
+    F.Free;
+  end;
+end;
+
+{ --- Textarea --- }
+
+procedure TFormTest.TestTextAreaTakesMoreRowsThanATextField;
+var
+  F: TForm;
+  T: TTextField;
+  A: TTextAreaField;
+begin
+  F := TForm.Create(FTheme);
+  try
+    T := TTextField.Create(F, 'name');
+    A := TTextAreaField.Create(F, 'notes');
+    A.Rows := 3;
+    { The form asks each field how tall it is rather than assuming one height,
+      which is what lets a textarea exist at all. }
+    AssertEquals('a text field is label + control', 2, T.Measure(Default(TSize)).H);
+    AssertEquals('a three-row textarea is taller', 4, A.Measure(Default(TSize)).H);
+  finally
+    F.Free;
+  end;
+end;
+
+procedure TFormTest.TestTextAreaHoldsMultipleLines;
+var
+  F: TForm;
+  A: TTextAreaField;
+begin
+  F := TForm.Create(FTheme);
+  try
+    A := TTextAreaField.Create(F, 'notes');
+    A.SetValue('first' + LineEnding + 'second');
+    { Newlines survive: a textarea is the one kind where they are content and not
+      a layout accident. }
+    AssertTrue('both lines are in the value',
+      Pos('first', A.Value) > 0);
+    AssertTrue('and the second too', Pos('second', A.Value) > 0);
+  finally
+    F.Free;
+  end;
+end;
+
+procedure TFormTest.TestTextAreaRequired;
+var
+  F: TForm;
+  A: TTextAreaField;
+begin
+  F := TForm.Create(FTheme);
+  try
+    A := TTextAreaField.Create(F, 'notes');
+    A.Required := True;
+    AssertFalse('empty required textarea is invalid', A.Valid);
+    A.SetValue('something');
+    AssertTrue('filled is valid', A.Valid);
   finally
     F.Free;
   end;

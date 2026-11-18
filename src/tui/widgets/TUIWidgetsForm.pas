@@ -44,7 +44,8 @@ uses
   TUIBase, TUIInput,
   TUISurface, TUITheme, TUIWidget,
   TUIGrapheme,
-  TUIWidgetsText, TUIWidgetsPrompt, TUIWidgetsFocus;
+  TUIWidgetsText, TUIWidgetsPrompt, TUIWidgetsFocus,
+  TUIWidgetsEdit;
 
 type
   TFormState = (fsPristine, fsValid, fsInvalid);
@@ -205,6 +206,32 @@ type
     { Set to open the range. Without these the bound is absent, not zero. }
     procedure SetMin(AValue: Double);
     procedure SetMax(AValue: Double);
+  end;
+
+  { Several rows of word-wrapped text. Composes TTextEdit, which already wraps
+    and keeps its own caret - so a textarea is the SAME shape as every other
+    kind, with a taller control area. }
+  TTextAreaField = class(TFormField)
+  private
+    FEdit: TTextEdit;
+    FRows: Integer;
+    FRequired: Boolean;
+  protected
+    function FieldValid: Boolean; override;
+    procedure RenderField(const S: ISurface; const ARow: TRect); override;
+  public
+    procedure FocusChanged; override;
+    constructor Create(AForm: TForm; const AName: string);
+    destructor Destroy; override;
+    function Value: string; override;
+    procedure SetValue(const AValue: string); override;
+    function HandleEvent(const E: TInputEvent): Boolean; override;
+    function Measure(const AAvail: TSize): TSize; override;
+    procedure Arrange(const ABounds: TRect); override;
+    { Text rows in the control area, excluding the label. Default 3. }
+    property Rows: Integer read FRows write FRows;
+    property Required: Boolean read FRequired write FRequired;
+    property Edit: TTextEdit read FEdit;
   end;
 
   TForm = class(TWidget)
@@ -519,7 +546,9 @@ function TTextField.Measure(const AAvail: TSize): TSize;
 begin
   Result := Default(TSize);
   Result.W := AAvail.W;
-  Result.H := 1;
+  { TWO rows: the dimmed label and the control beneath it. A field that reported
+    one row would have its label clipped off by the form's own layout. }
+  Result.H := FieldRows;
 end;
 
 procedure TTextField.FocusChanged;
@@ -792,6 +821,74 @@ begin
   Exit('max ' + FloatToStr(FMaxValue, InvariantFormat));
 end;
 
+{ --- TTextAreaField ----------------------------------------------------- }
+
+constructor TTextAreaField.Create(AForm: TForm; const AName: string);
+begin
+  inherited Create(AForm, AName);
+  FEdit := TTextEdit.Create(wmWord);
+  { Inert until focused: one caret on screen. }
+  FEdit.Active := False;
+  FRows := 3;
+  FRequired := False;
+end;
+
+destructor TTextAreaField.Destroy;
+begin
+  FEdit.Free;
+  inherited Destroy;
+end;
+
+function TTextAreaField.Value: string;
+begin
+  Result := string(FEdit.Text);
+end;
+
+procedure TTextAreaField.SetValue(const AValue: string);
+begin
+  FEdit.SetText(UnicodeString(AValue));
+end;
+
+function TTextAreaField.FieldValid: Boolean;
+begin
+  Result := (not FRequired) or (Trim(Value) <> '');
+end;
+
+procedure TTextAreaField.FocusChanged;
+begin
+  { Same rule as the text field: focus is what lights the caret. }
+  FEdit.Active := Focused;
+end;
+
+procedure TTextAreaField.RenderField(const S: ISurface; const ARow: TRect);
+begin
+  FEdit.Render(S);
+end;
+
+function TTextAreaField.HandleEvent(const E: TInputEvent): Boolean;
+begin
+  Result := FEdit.HandleEvent(E);
+  if Result and (FForm <> nil) then
+    FForm.FieldChanged(Self);
+end;
+
+function TTextAreaField.Measure(const AAvail: TSize): TSize;
+begin
+  Result := Default(TSize);
+  Result.W := AAvail.W;
+  { Label row plus its text rows. }
+  Result.H := FRows + 1;
+end;
+
+procedure TTextAreaField.Arrange(const ABounds: TRect);
+var
+  Ctl: TRect;
+begin
+  inherited Arrange(ABounds);
+  Ctl := ControlRect;
+  FEdit.Arrange(Rc(Ctl.X + 1, Ctl.Y, Ctl.W - 2, Ctl.H));
+end;
+
 { --- TForm -------------------------------------------------------------- }
 
 constructor TForm.Create(const ATheme: TTheme);
@@ -989,17 +1086,22 @@ begin
 end;
 
 function TForm.Measure(const AAvail: TSize): TSize;
+var
+  I: Integer;
 begin
   Result := Default(TSize);
   Result.W := AAvail.W;
   { TWO rows per field - a dimmed label above an inset control - plus one for a
     form-level message line. }
-  Result.H := (Length(FFields) * FieldRows) + 1;
+  Result.H := 1;
+  for I := 0 to High(FFields) do
+    Inc(Result.H, FFields[I].Measure(AAvail).H);
 end;
 
 procedure TForm.Arrange(const ABounds: TRect);
 var
   I, Y: Integer;
+  Avail, Want: TSize;
 begin
   inherited Arrange(ABounds);
   { Full width, two rows each, in registration order - the order the operator
@@ -1008,8 +1110,16 @@ begin
   Y := ABounds.Y;
   for I := 0 to High(FFields) do
   begin
-    FFields[I].Arrange(Rc(ABounds.X, Y, ABounds.W, FieldRows));
-    Inc(Y, FieldRows);
+    { Each field says how tall it is - a textarea is taller than a text field,
+      and the form must not assume one height. }
+    Avail := Default(TSize);
+    Avail.W := ABounds.W;
+    Avail.H := ABounds.H;
+    Want := FFields[I].Measure(Avail);
+    if Want.H < 1 then
+      Want.H := FieldRows;
+    FFields[I].Arrange(Rc(ABounds.X, Y, ABounds.W, Want.H));
+    Inc(Y, Want.H);
   end;
 end;
 

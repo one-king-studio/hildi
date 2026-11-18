@@ -89,6 +89,15 @@ begin
   N.LabelText := 'temperature';
   N.SetMin(0);
   N.SetMax(2);
+
+  { A textarea: the same field shape, three rows of word-wrapped text. }
+  with TTextAreaField.Create(FForm, 'notes') do
+  begin
+    LabelText := 'notes';
+    Rows := 3;
+    SetValue('Line one wraps when it is long enough to reach the edge of the '
+      + 'control, which is the point of a textarea.');
+  end;
 end;
 
 procedure TFormDemoModal.HandleSubmit(const AValues: TFieldValueArray);
