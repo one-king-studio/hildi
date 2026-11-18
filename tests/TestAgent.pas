@@ -275,7 +275,11 @@ type
     procedure TestRaisingHandlerIsCaughtAndReported;
     procedure TestToolCallLoopAbortsAtTheHardLimit;
     procedure TestSoftLimitRunsAndNudges;
-    procedure TestHardLimitLocksDownTheCall;
+    procedure TestCeilingRunsTheBatchAndWarns;
+    procedure TestCeilingNoticeNamesTheCallCount;
+    procedure TestCeilingGraceCoversAnOvershootBatch;
+    procedure TestTheRoundAfterTheCeilingIsBlocked;
+    procedure TestASupersededRoundCostsNoBudget;
     procedure TestContextLimitAborts;
     procedure TestLengthFinishReasonReported;
     procedure TestContentFilterFinishReasonReported;
@@ -1438,22 +1442,141 @@ begin
     Pos('tool call limit notice', FFake.LastBody) > 0);
 end;
 
-procedure TAgentLoopTest.TestHardLimitLocksDownTheCall;
+procedure TAgentLoopTest.TestCeilingRunsTheBatchAndWarns;
 var
   Rec: TRecordingStore;
   Answer: string;
   Err: TLLMError;
 begin
-  { Soft 1, hard 2: round 1 nudges, round 2 locks down; then the model stops. }
+  { Soft 1, hard 2. Round 1 makes ONE call (nudged); round 2 starts at 1 and its
+    two calls take the turn to 3 - past the ceiling. That batch RUNS, and the
+    ceiling notice rides its last result. }
   Rec := BuildLoopBudget(1, 2, 5, 0);
   FFake.AddResponse([ToolNameFrame(0, 'call_1', 'get_system_time'),
-    ToolArgsFrame(0, '{"reason":"test"}'), FinishFrame('tool_calls'), DoneFrame]);
+    ToolArgsFrame(0, '{"reason":"test"}'), FinishFrame('tool_calls'),
+    DoneFrame]);
   FFake.AddResponse([ToolNameFrame(0, 'call_2', 'get_system_time'),
-    ToolArgsFrame(0, '{"reason":"test"}'), FinishFrame('tool_calls'), DoneFrame]);
+    ToolArgsFrame(0, '{"reason":"first"}'),
+    ToolNameFrame(1, 'call_3', 'get_system_time'),
+    ToolArgsFrame(1, '{"reason":"second"}'), FinishFrame('tool_calls'),
+    DoneFrame]);
   FFake.AddResponse([TextDelta('done'), FinishFrame('stop'), DoneFrame]);
   AssertTrue('send ok', FLoop.Send('go', nil, Answer, Err));
-  AssertTrue('a lockdown notice was returned',
-    Pos('no further tool calls', Rec.LastTool.Content) > 0);
+  { Both calls of the crossing batch ran, and the ceiling notice rode the last
+    tool result on its way out - the same loop-only tail the soft nudge uses, so
+    it is in the request but never in the store. }
+  AssertTrue('the ceiling notice rode the last result',
+    Pos('tool call limit reached', FFake.Bodies[2]) > 0);
+  AssertTrue('and the batch really ran',
+    (Rec.LastTool.ToolOk) and (Pos('limit', Rec.LastTool.Content) = 0));
+end;
+
+procedure TAgentLoopTest.TestCeilingNoticeNamesTheCallCount;
+var
+  Rec: TRecordingStore;
+  Answer: string;
+  Err: TLLMError;
+begin
+  { The budget counts CALLS, not rounds. Soft 1, hard 2: the first round's single
+    call is nudged and is told "1 tool calls", which only a call count gives (a
+    round count would also say 1, so the assertion below pins the SECOND round,
+    where two calls in one round must read as 3, not 2). }
+  Rec := BuildLoopBudget(1, 2, 1, 0);
+  FFake.AddResponse([ToolNameFrame(0, 'call_1', 'get_system_time'),
+    ToolArgsFrame(0, '{"reason":"test"}'), FinishFrame('tool_calls'),
+    DoneFrame]);
+  FFake.AddResponse([ToolNameFrame(0, 'call_2', 'get_system_time'),
+    ToolArgsFrame(0, '{"reason":"first"}'),
+    ToolNameFrame(1, 'call_3', 'get_system_time'),
+    ToolArgsFrame(1, '{"reason":"second"}'), FinishFrame('tool_calls'),
+    DoneFrame]);
+  FFake.AddResponse([TextDelta('done'), FinishFrame('stop'), DoneFrame]);
+  AssertTrue('send ok', FLoop.Send('go', nil, Answer, Err));
+  AssertTrue('the ceiling notice names all three calls',
+    Pos('(3 of 2)', FFake.Bodies[2]) > 0);
+end;
+
+procedure TAgentLoopTest.TestCeilingGraceCoversAnOvershootBatch;
+var
+  Rec: TRecordingStore;
+  Answer: string;
+  Err: TLLMError;
+begin
+  { The grace is one BATCH, not one call: a batch that jumps from 0 to 4 against
+    a ceiling of 2 still runs whole - a batch is never broken part-way, so a
+    call and its result stay paired. }
+  Rec := BuildLoopBudget(1, 2, 5, 0);
+  FFake.AddResponse([ToolNameFrame(0, 'a', 'get_system_time'),
+    ToolArgsFrame(0, '{"reason":"1"}'),
+    ToolNameFrame(1, 'b', 'get_system_time'),
+    ToolArgsFrame(1, '{"reason":"2"}'),
+    ToolNameFrame(2, 'c', 'get_system_time'),
+    ToolArgsFrame(2, '{"reason":"3"}'),
+    ToolNameFrame(3, 'd', 'get_system_time'),
+    ToolArgsFrame(3, '{"reason":"4"}'), FinishFrame('tool_calls'),
+    DoneFrame]);
+  FFake.AddResponse([TextDelta('done'), FinishFrame('stop'), DoneFrame]);
+  AssertTrue('send ok', FLoop.Send('go', nil, Answer, Err));
+  AssertTrue('the whole overshooting batch ran',
+    Pos('(4 of 2)', FFake.Bodies[1]) > 0);
+  AssertTrue('and every result is a real one, not a notice',
+    (Rec.LastTool.ToolOk) and (Pos('limit', Rec.LastTool.Content) = 0));
+end;
+
+procedure TAgentLoopTest.TestTheRoundAfterTheCeilingIsBlocked;
+var
+  Rec: TRecordingStore;
+  Answer: string;
+  Err: TLLMError;
+begin
+  { One batch takes the turn past the ceiling when the next round STARTS, so the
+    round after it is blocked: its calls do not run, get a paired notice, and the
+    turn fails as a loop error. }
+  Rec := BuildLoopBudget(1, 2, 5, 0);
+  FFake.AddResponse([ToolNameFrame(0, 'call_1', 'get_system_time'),
+    ToolArgsFrame(0, '{"reason":"test"}'), FinishFrame('tool_calls'),
+    DoneFrame]);
+  FFake.AddResponse([ToolNameFrame(0, 'call_2', 'get_system_time'),
+    ToolArgsFrame(0, '{"reason":"first"}'),
+    ToolNameFrame(1, 'call_3', 'get_system_time'),
+    ToolArgsFrame(1, '{"reason":"second"}'), FinishFrame('tool_calls'),
+    DoneFrame]);
+  { The blocked round: its call must never run. }
+  FFake.AddResponse([ToolNameFrame(0, 'call_4', 'get_system_time'),
+    ToolArgsFrame(0, '{"reason":"blocked"}'), FinishFrame('tool_calls'),
+    DoneFrame]);
+  AssertFalse('the turn ends as a loop error',
+    FLoop.Send('go', nil, Answer, Err));
+  AssertEquals('loop error', Ord(leLoop), Ord(Err.Code));
+  AssertTrue('the blocked call was answered, not run',
+    Pos('tool call loop', Rec.LastTool.Content) > 0);
+  AssertFalse('and it is marked failed', Rec.LastTool.ToolOk);
+end;
+
+procedure TAgentLoopTest.TestASupersededRoundCostsNoBudget;
+var
+  Rec: TRecordingStore;
+  Answer: string;
+  Err: TLLMError;
+begin
+  { A queued prompt pre-empts the round: its calls are neither run nor answered,
+    so they are given back. The turn therefore does not start at the ceiling,
+    and the tool call that follows the injected prompt still runs. With the
+    count kept, round 2 would have started at the ceiling and been blocked. }
+  Rec := BuildLoopBudget(1, 2, 5, 0);
+  FQueuedOnce := False;
+  FFake.AfterChunk := OnAfterChunk;
+  FFake.AddResponse([ToolNameFrame(0, 'call_1', 'get_system_time'),
+    ToolArgsFrame(0, '{"reason":"first"}'),
+    ToolNameFrame(1, 'call_2', 'get_system_time'),
+    ToolArgsFrame(1, '{"reason":"second"}'), FinishFrame('tool_calls'),
+    DoneFrame]);
+  FFake.AddResponse([ToolNameFrame(0, 'call_3', 'get_system_time'),
+    ToolArgsFrame(0, '{"reason":"after the queue"}'),
+    FinishFrame('tool_calls'), DoneFrame]);
+  FFake.AddResponse([TextDelta('done'), FinishFrame('stop'), DoneFrame]);
+  AssertTrue('the turn survives', FLoop.Send('go', nil, Answer, Err));
+  AssertTrue('the post-injection call ran', Rec.LastTool.ToolOk);
 end;
 
 procedure TAgentLoopTest.TestContextLimitAborts;

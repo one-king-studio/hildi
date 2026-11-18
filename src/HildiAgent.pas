@@ -293,10 +293,13 @@ type
     { Which agent is active, recorded on each request so a turn's provenance says
       what ran and under which behaviour. }
     AgentName: string;
-    { Tool-call budget for one turn. From SoftToolLimit the model is nudged
-      every ToolNoticeStep calls (the call is intercepted and it must resubmit);
-      at HardToolLimit it is locked down; one call past that ends the turn as a
-      loop error. 0 fields take the defaults below. }
+    { Tool-call budget for one turn, counted in CALLS (every call in every round
+      of the turn, so a parallel batch counts as many). From SoftToolLimit the
+      model is nudged every ToolNoticeStep calls; the calls still RUN. At
+      HardToolLimit - the ceiling - the crossing round still runs and the model
+      is told to conclude; the next round that STARTS at or past the ceiling is
+      blocked and ends the turn as a loop error. 0 fields take the defaults
+      below. }
     SoftToolLimit: Integer;
     HardToolLimit: Integer;
     ToolNoticeStep: Integer;
@@ -1646,18 +1649,21 @@ begin
     AEvents.OnToolResult(ACall.Id, ACall.Name, AText, AOk);
 end;
 
-function ToolSoftNotice(ARound, AHard: Integer): string;
+function ToolSoftNotice(ACalls, AHard: Integer): string;
 begin
   Result := Format('tool call limit notice: %d tool calls have been made this ' +
     'turn (hard limit %d). You may continue; keep going only if the calls are ' +
-    'still needed.', [ARound, AHard]);
+    'still needed.', [ACalls, AHard]);
 end;
 
-function ToolHardNotice(ARound: Integer): string;
+{ The ceiling notice. Unlike the old lockdown it precedes no block: the batch it
+  rides has RUN and its results are in the response, so the model can conclude
+  with the evidence in hand. Only the next round is blocked. }
+function ToolHardNotice(ACalls, AHard: Integer): string;
 begin
-  Result := Format('tool call limit reached (%d): no further tool calls are ' +
-    'permitted. Answer the user with what you have; another tool call will ' +
-    'end the turn with an error.', [ARound]);
+  Result := Format('tool call limit reached (%d of %d): no further tool calls ' +
+    'are permitted. Answer the user with what you have; another tool call will ' +
+    'end the turn with an error.', [ACalls, AHard]);
 end;
 
 function ToolLoopNotice: string;
@@ -1808,7 +1814,11 @@ end;
 function TAgentLoop.DoSend(const AUserText: string; const AEvents: TAgentEvents;
   out AAnswer: string; out AError: TLLMError): Boolean;
 var
-  Rounds, Continuations: Integer;
+  { ToolCalls is the turn's budget counter: every call in every round, so a
+    parallel batch counts as many. PriorCalls is the count at the START of the
+    current round - the gate a batch is judged by, so one crossing batch may
+    finish before the turn is blocked. }
+  ToolCalls, PriorCalls, BatchCalls, Continuations: Integer;
   Request: TChatRequest;
   ChatResult: TChatResult;
   UserMsg, SystemMsg: TChatMessage;
@@ -1901,7 +1911,7 @@ begin
     FStore.Append(UserMsg);
   end;
 
-  Rounds := 0;
+  ToolCalls := 0;
   while True do
   begin
     { A cancel between requests stops the loop; a tool batch is never broken
@@ -2098,53 +2108,63 @@ begin
       begin
         TurnId := FStore.BeginTurn;
         Committed := False;
-        Rounds := 0;
+        ToolCalls := 0;
         Continue;
       end;
       Exit(True);
     end;
 
     { A tool round: a proper tool call, or a truncated one whose calls are
-      answered with a notice instead of run. }
-    Inc(Rounds);
+      answered with a notice instead of run. The budget is counted in CALLS and
+      is incremented here, before any decision, so the count is true whichever
+      branch runs: a call that is dropped or blocked was still made by the
+      model, and counting it is what stops a model that keeps calling. }
+    BatchCalls := Length(ChatResult.Message.ToolCalls);
+    PriorCalls := ToolCalls;
+    Inc(ToolCalls, BatchCalls);
     { A queued prompt supersedes the tool call: keep no response for it and
       inject the queued prompts instead, so the model reconsiders with the
-      new context. }
-    if (Rounds <= FConfig.HardToolLimit) and FPromptQueue.Pending then
+      new context. Those calls were neither run nor answered, so they are
+      given back - the model was told to reconsider, not to stop. }
+    if FPromptQueue.Pending then
     begin
+      Dec(ToolCalls, BatchCalls);
       DrainQueued(AEvents);
       Continue;
     end;
     CommitResponse(Pending);
     Committed := True;
-    { One call past the hard limit: the model was already told to stop, so it
-      is now a loop error. }
-    if Rounds > FConfig.HardToolLimit then
+    { THE BUDGET GATE IS THE ROUND'S START, not its end. A round that BEGAN
+      under the ceiling runs to completion even if its batch crosses the
+      ceiling - a batch is never broken part-way, and the model needs the
+      results in hand to conclude with. Only a round that begins at or past the
+      ceiling is blocked, which gives the model one full batch of grace. }
+    if PriorCalls >= FConfig.HardToolLimit then
     begin
       InterceptToolCalls(ChatResult.Message.ToolCalls, ToolLoopNotice,
         AEvents);
       FailTurn(leLoop, 'tool call loop',
         Format('%d tool calls (hard limit %d)',
-        [Rounds, FConfig.HardToolLimit]), ChatResult.RawFinishReason);
+        [ToolCalls, FConfig.HardToolLimit]), ChatResult.RawFinishReason);
       Exit(False);
     end;
-    { Lockdown at the hard limit, then a nudge every ToolNoticeStep calls from
-      the soft limit. An intercepted call is not run; the model must resubmit
-      it to proceed. A call cut off by truncation is always intercepted. }
-    if Rounds = FConfig.HardToolLimit then
-      InterceptToolCalls(ChatResult.Message.ToolCalls,
-        ToolHardNotice(Rounds), AEvents)
-    else if TruncatedRound then
+    { A call cut off by truncation is always intercepted: it cannot be
+      continued, and its notice is the actionable fact. }
+    if TruncatedRound then
       InterceptToolCalls(ChatResult.Message.ToolCalls,
         TruncatedToolNotice, AEvents)
     else
     begin
-      { A soft-limit nudge is an advisory, not a failure: run the calls and let
-        the nudge ride the response's <context>. Only the hard limit intercepts
-        (and it is the absolute ceiling - the one limit that blocks). }
-      if (Rounds >= FConfig.SoftToolLimit) and
-        ((Rounds - FConfig.SoftToolLimit) mod FConfig.ToolNoticeStep = 0) then
-        FPendingAdvisory := ToolSoftNotice(Rounds, FConfig.HardToolLimit);
+      { Both notices are advisories, not failures: the calls RUN and the notice
+        rides the response's tail, so the model sees the limit WITH the results
+        it just fetched. Crossing the ceiling is the last notice it gets; the
+        next round is blocked above. }
+      if (PriorCalls < FConfig.HardToolLimit) and
+        (ToolCalls >= FConfig.HardToolLimit) then
+        FPendingAdvisory := ToolHardNotice(ToolCalls, FConfig.HardToolLimit)
+      else if (ToolCalls >= FConfig.SoftToolLimit) and
+        ((ToolCalls - FConfig.SoftToolLimit) mod FConfig.ToolNoticeStep = 0) then
+        FPendingAdvisory := ToolSoftNotice(ToolCalls, FConfig.HardToolLimit);
       ExecuteToolCalls(ChatResult.Message.ToolCalls, AEvents, AllOk);
     end;
     Continue;
