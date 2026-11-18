@@ -73,6 +73,11 @@ type
     procedure TestNumberOutOfRangeIsInvalidNotClamped;
     procedure TestNumberWholeRejectsAFraction;
 
+    { Structure - label above, control below }
+    procedure TestFieldHasALabelRowAndAControlRow;
+    procedure TestFormLaysFieldsTwoRowsEachFullWidth;
+    procedure TestCaretIsInertUntilFocused;
+
     { Focus }
     procedure TestFocusMovesBetweenFields;
 
@@ -580,6 +585,74 @@ begin
     N.Commit;
     AssertFalse('a fraction is not whole', N.Valid);
     AssertTrue('and says so', Pos('whole', N.ErrorText) > 0);
+  finally
+    F.Free;
+  end;
+end;
+
+procedure TFormTest.TestFieldHasALabelRowAndAControlRow;
+var
+  F: TForm;
+  T: TTextField;
+  M: TSurfaceMemory;
+begin
+  F := TForm.Create(FTheme);
+  M := TSurfaceMemory.Create(30, 6);
+  try
+    T := TTextField.Create(F, 'name');
+    T.LabelText := 'name';
+    T.SetValue('hello');
+    F.Arrange(Rc(0, 0, 30, 6));
+    M.SetScreenBg(FTheme.Bg);
+    F.Render(M);
+    { The LABEL is on the field's first row... }
+    AssertTrue('the label is drawn',
+      Pos('name', string(UTF8Encode(M.RowText(0, 0, 30)))) > 0);
+    { ...and the VALUE on the row below it, not beside it. }
+    AssertTrue('the value is on the control row',
+      Pos('hello', string(UTF8Encode(M.RowText(1, 0, 30)))) > 0);
+  finally
+    M.Free;
+    F.Free;
+  end;
+end;
+
+procedure TFormTest.TestFormLaysFieldsTwoRowsEachFullWidth;
+var
+  F: TForm;
+  A, B: TTextField;
+begin
+  F := TForm.Create(FTheme);
+  try
+    A := TTextField.Create(F, 'a');
+    B := TTextField.Create(F, 'b');
+    F.Arrange(Rc(0, 0, 40, 9));
+    { Two rows each: label then control. }
+    AssertEquals('first field on row 0', 0, A.Bounds.Y);
+    AssertEquals('first field is two rows', 2, A.Bounds.H);
+    AssertEquals('second field on row 2', 2, B.Bounds.Y);
+    { Full width unless the LAYOUT constrains it - a field never narrows itself. }
+    AssertEquals('first field spans the form', 40, A.Bounds.W);
+    AssertEquals('second field spans the form', 40, B.Bounds.W);
+  finally
+    F.Free;
+  end;
+end;
+
+procedure TFormTest.TestCaretIsInertUntilFocused;
+var
+  F: TForm;
+  A, B: TTextField;
+begin
+  F := TForm.Create(FTheme);
+  try
+    A := TTextField.Create(F, 'a');
+    B := TTextField.Create(F, 'b');
+    { Exactly ONE caret on screen, or the operator cannot tell where typing
+      lands. The focused field is the only one with an active editor. }
+    AssertFalse('the unfocused field has no caret', B.Edit.Active);
+    A.Focused := True;
+    AssertTrue('the focused field has one', A.Edit.Active);
   finally
     F.Free;
   end;

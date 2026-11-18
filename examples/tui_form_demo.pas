@@ -44,6 +44,8 @@ type
     procedure RenderContent(const S: ISurface); override;
     procedure FooterClicked(const AKey: string); override;
   public
+    { PUBLIC: TModal's is public, and a protected override would narrow it. }
+    function HandleEvent(const E: TInputEvent): Boolean; override;
     constructor Create(const ATheme: TTheme);
     function Form: TForm;
     property Status: string read FStatus write FStatus;
@@ -104,6 +106,22 @@ end;
 procedure TFormDemoModal.HandleInvalid;
 begin
   FStatus := 'not saved - a field is invalid; see the reason beside it';
+end;
+
+function TFormDemoModal.HandleEvent(const E: TInputEvent): Boolean;
+begin
+  { THE REASON THE DEMO WAS STATIC. TModal forwards to its content, and this
+    dialog passes nil - it draws the form itself. So the form never saw a key:
+    no caret, no typing, nothing. Forwarding here is the fix, and it is also the
+    documented way to use TModal with content you paint yourself. }
+  if (E.Kind = ikKey) and (E.Key.Kind = kkEscape) then
+  begin
+    Visible := False;
+    Exit(True);
+  end;
+  Result := FForm <> nil;
+  if Result then
+    Result := FForm.HandleEvent(E);
 end;
 
 procedure TFormDemoModal.ContentWidthChanged(AWidth: Integer);

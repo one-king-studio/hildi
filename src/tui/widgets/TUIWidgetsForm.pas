@@ -75,8 +75,12 @@ type
     { Whether THIS field's value is acceptable. May consult FForm.ValueOf for a
       cross-field rule - that is the whole reason the field keeps a form link. }
     function FieldValid: Boolean; virtual;
-    { Draw the field's own row. }
+    { Draw the field's own CONTROL. ARow is already the control row, on the
+      sunken surface - a kind does not draw its own label or box. }
     procedure RenderField(const S: ISurface; const ARow: TRect); virtual;
+    { The control area: everything below the label row. }
+    function ControlRect: TRect;
+    procedure RenderLabel(const S: ISurface; const ARect: TRect);
     { Paint the error at the right edge of ARow, if there is one. Shared so every
       kind draws it the same way - and so a new kind cannot forget. }
     procedure PaintError(const S: ISurface; const ARow: TRect);
@@ -86,6 +90,8 @@ type
     function Value: string; virtual;
     procedure SetValue(const AValue: string); virtual;
     procedure Render(const S: ISurface); override;
+    { Focus drives the caret: this is the ONE place a kind learns it is active. }
+    procedure FocusChanged; override;
     property Form: TForm read FForm;
     property FieldName: string read FName;
     property LabelText: string read FLabel write FLabel;
@@ -111,6 +117,7 @@ type
     function FieldValid: Boolean; override;
     procedure RenderField(const S: ISurface; const ARow: TRect); override;
   public
+    procedure FocusChanged; override;
     function ErrorText: string; override;
     constructor Create(AForm: TForm; const AName: string);
     destructor Destroy; override;
@@ -261,6 +268,11 @@ function ParseOptInt(const AText: string; out AValue: Integer;
 
 implementation
 
+const
+  { A label row and a control row. The control is what the operator types into;
+    the label is chrome above it. }
+  FieldRows = 2;
+
 { A '.' decimal separator regardless of locale. On a comma-decimal locale the
   default settings make StrToFloat('0.2') fail or read as 2, so a value typed
   here would disagree with what the provider sends. }
@@ -384,18 +396,63 @@ end;
 
 procedure TFormField.RenderField(const S: ISurface; const ARow: TRect);
 begin
-  { A kind that draws nothing still draws its error, via Render. }
+  { A kind that draws nothing still draws its label, box and error via Render. }
+end;
+
+procedure TFormField.FocusChanged;
+begin
+  { A kind with a caret overrides; the base has nothing to repaint. }
+end;
+
+function TFormField.ControlRect: TRect;
+begin
+  { One row of label, then the control. A field too short to have both gets the
+    whole of itself as control - bad layout beats an invisible editor. }
+  Result := Default(TRect);
+  if FBounds.H < 2 then
+    Exit(Rc(FBounds.X, FBounds.Y, FBounds.W, FBounds.H));
+  Result := Rc(FBounds.X, FBounds.Y + 1, FBounds.W, FBounds.H - 1);
+end;
+
+procedure TFormField.RenderLabel(const S: ISurface; const ARect: TRect);
+var
+  I: Integer;
+  C: TCell;
+  T: UnicodeString;
+begin
+  if (ARect.W <= 0) or (FLabel = '') then
+    Exit;
+  T := UnicodeString(FLabel);
+  { DIM: the label is chrome, the value is the content. }
+  C := Default(TCell);
+  C.Attr := FForm.Theme.Muted;
+  for I := 1 to Length(T) do
+  begin
+    if I > ARect.W then
+      Break;
+    C.Ch := UnicodeString(T[I]);
+    S.Put(ARect.X + I - 1, ARect.Y, C);
+  end;
 end;
 
 procedure TFormField.Render(const S: ISurface);
 var
-  Row: TRect;
+  Lab, Ctl: TRect;
 begin
   if (FBounds.W <= 0) or (FBounds.H <= 0) then
     Exit;
-  Row := Rc(FBounds.X, FBounds.Y, FBounds.W, 1);
-  RenderField(S, Row);
-  PaintError(S, Row);
+
+  Lab := Rc(FBounds.X, FBounds.Y, FBounds.W, 1);
+  RenderLabel(S, Lab);
+
+  Ctl := ControlRect;
+  { The control sits on the SUNKEN surface, so a field reads as an inset well
+    rather than as text floating on the panel. }
+  S.FillRect(Ctl, OnBg(FForm.Theme.Text, FForm.Theme.SunkenBg));
+  RenderField(S, Ctl);
+  { The error replaces the tail of the LABEL row, not the control: it must not
+    cover the value the operator is trying to fix. }
+  PaintError(S, Lab);
 end;
 
 { --- TTextField --------------------------------------------------------- }
@@ -404,6 +461,13 @@ constructor TTextField.Create(AForm: TForm; const AName: string);
 begin
   inherited Create(AForm, AName);
   FEdit := TPromptLine.Create('');
+  { The prompt is not drawn: the field's LABEL is the prompt, and a '> ' inside
+    every control would be a second one. }
+  FEdit.Prompt := '';
+  { Inert until focused, so there is exactly ONE caret on screen. A field that
+    blinks while another has focus tells the operator the wrong thing about where
+    typing will land. }
+  FEdit.Active := False;
   FRequired := False;
   FPlaceholder := '';
 end;
@@ -441,7 +505,6 @@ end;
 
 procedure TTextField.RenderField(const S: ISurface; const ARow: TRect);
 begin
-  FEdit.Arrange(ARow);
   FEdit.Render(S);
 end;
 
@@ -459,10 +522,23 @@ begin
   Result.H := 1;
 end;
 
+procedure TTextField.FocusChanged;
+begin
+  { Focus is what lights the caret. A field that is not focused must not blink,
+    or the operator sees two cursors and cannot tell where typing will land. }
+  FEdit.Active := Focused;
+end;
+
 procedure TTextField.Arrange(const ABounds: TRect);
+var
+  Ctl: TRect;
 begin
   inherited Arrange(ABounds);
-  FEdit.Arrange(Rc(ABounds.X, ABounds.Y, ABounds.W, 1));
+  { The EDITOR gets the control area, not the whole field: the label row above it
+    is the field's, and the editor must not paint over it. }
+  Ctl := ControlRect;
+  { Inset by one so the text does not touch the sunken edge. }
+  FEdit.Arrange(Rc(Ctl.X + 1, Ctl.Y, Ctl.W - 2, 1));
 end;
 
 { --- TSecretField ------------------------------------------------------- }
@@ -586,20 +662,27 @@ var
   I: Integer;
   C: TCell;
 begin
+  { A chevron pair, so a PICK reads as a pick rather than as a text box - the
+    difference matters, because one accepts typing and the other does not. }
   if ItemCount = 0 then
-    T := ''
+    T := '< >'
   else
     T := '< ' + Value + ' >';
-  if T = '' then
-    Exit;
+  { One column of inset, matching the text field, so both kinds sit on the sunken
+    surface the same way. }
   for I := 1 to Length(T) do
   begin
-    if ARow.X + I - 1 >= ARow.X + ARow.W then
+    if ARow.X + I >= ARow.X + ARow.W then
       Break;
     C := Default(TCell);
     C.Ch := UnicodeString(T[I]);
-    C.Attr := DefaultAttr;
-    S.Put(ARow.X + I - 1, ARow.Y, C);
+    { Dim when unfocused: the same "this is not where typing goes" cue the text
+      field gets from an inert caret. }
+    if Focused then
+      C.Attr := DefaultAttr
+    else
+      C.Attr := WithStyle(DefaultAttr, [sfDim]);
+    S.Put(ARow.X + I, ARow.Y, C);
   end;
 end;
 
@@ -909,8 +992,9 @@ function TForm.Measure(const AAvail: TSize): TSize;
 begin
   Result := Default(TSize);
   Result.W := AAvail.W;
-  { One row per field, plus one for a form-level message line. }
-  Result.H := Length(FFields) + 1;
+  { TWO rows per field - a dimmed label above an inset control - plus one for a
+    form-level message line. }
+  Result.H := (Length(FFields) * FieldRows) + 1;
 end;
 
 procedure TForm.Arrange(const ABounds: TRect);
@@ -918,12 +1002,14 @@ var
   I, Y: Integer;
 begin
   inherited Arrange(ABounds);
-  { One row each, in registration order - the order the operator sees. }
+  { Full width, two rows each, in registration order - the order the operator
+    sees. A field is never narrower than the form: a constrained field is a
+    LAYOUT decision, and v1 has one column. }
   Y := ABounds.Y;
   for I := 0 to High(FFields) do
   begin
-    FFields[I].Arrange(Rc(ABounds.X, Y, ABounds.W, 1));
-    Inc(Y);
+    FFields[I].Arrange(Rc(ABounds.X, Y, ABounds.W, FieldRows));
+    Inc(Y, FieldRows);
   end;
 end;
 
