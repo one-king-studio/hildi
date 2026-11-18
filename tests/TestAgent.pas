@@ -859,6 +859,10 @@ var
   Cfg: TLLMConfig;
   ACfg: TAgentConfig;
 begin
+  { FPC does not zero-initialise locals: a garbage Set_ in one of the tri-state
+    parameter records reads as "the caller chose this", and building the body
+    from the junk raised an FPU underflow under the leak gate. }
+  Cfg := Default(TLLMConfig);
   Cfg.Endpoint := 'https://example.test/v1/chat/completions';
   Cfg.Model := 'm';
   Cfg.ApiKey := 'k';
@@ -886,6 +890,10 @@ var
   Cfg: TLLMConfig;
   ACfg: TAgentConfig;
 begin
+  { FPC does not zero-initialise locals: a garbage Set_ in one of the tri-state
+    parameter records reads as "the caller chose this", and building the body
+    from the junk raised an FPU underflow under the leak gate. }
+  Cfg := Default(TLLMConfig);
   Cfg.Endpoint := 'https://example.test/v1/chat/completions';
   Cfg.Model := 'm';
   Cfg.ApiKey := 'k';
@@ -915,6 +923,10 @@ var
   Cfg: TLLMConfig;
   ACfg: TAgentConfig;
 begin
+  { FPC does not zero-initialise locals: a garbage Set_ in one of the tri-state
+    parameter records reads as "the caller chose this", and building the body
+    from the junk raised an FPU underflow under the leak gate. }
+  Cfg := Default(TLLMConfig);
   Cfg.Endpoint := 'https://example.test/v1/chat/completions';
   Cfg.Model := 'm';
   Cfg.ApiKey := 'k';
@@ -940,6 +952,10 @@ var
   Cfg: TLLMConfig;
   ACfg: TAgentConfig;
 begin
+  { FPC does not zero-initialise locals: a garbage Set_ in one of the tri-state
+    parameter records reads as "the caller chose this", and building the body
+    from the junk raised an FPU underflow under the leak gate. }
+  Cfg := Default(TLLMConfig);
   Cfg.Endpoint := 'https://example.test/v1/chat/completions';
   Cfg.Model := 'm';
   Cfg.ApiKey := 'k';
@@ -2154,6 +2170,10 @@ var
   Answer: string;
   Err: TLLMError;
 begin
+  { FPC does not zero-initialise locals: a garbage Set_ in one of the tri-state
+    parameter records reads as "the caller chose this", and building the body
+    from the junk raised an FPU underflow under the leak gate. }
+  Cfg := Default(TLLMConfig);
   Cfg.Endpoint := 'https://example.test/v1/chat/completions';
   Cfg.Model := 'm';
   Cfg.ApiKey := 'k';
