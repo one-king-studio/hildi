@@ -67,6 +67,8 @@ type
     procedure Build;
     procedure HandleSubmit(const AValues: TFieldValueArray);
     procedure HandleInvalid;
+    procedure HandleSave;
+    procedure HandleCancel;
   protected
     procedure ContentWidthChanged(AWidth: Integer); override;
     procedure ArrangeContent(const AInner: TRect); override;
@@ -85,6 +87,9 @@ constructor TFormDemoModal.Create(const ATheme: TTheme);
 begin
   inherited Create(ATheme, nil, False);
   FEvents := TStringList.Create;
+  { Seeded, not blank: an empty status panel is indistinguishable from a broken
+    one, and "press enter to save" is the first useful thing to say. }
+  FStatus := 'tab moves, enter saves, space activates a button, esc quits';
   SetTitle(' Provider ');
   Build;
   SetFooter('enter save   tab next   esc quit');
@@ -96,6 +101,7 @@ var
   P: TPickField;
   S: TSecretField;
   N: TNumberField;
+  Save, Cancel: TFormAction;
 begin
   FForm := TForm.Create(Theme);
   FForm.OnSubmit := HandleSubmit;
@@ -120,6 +126,15 @@ begin
   N.LabelText := 'temperature';
   N.SetMin(0);
   N.SetMax(2);
+
+  { REAL CTAs, registered with the form. Without these the form had no actions
+    at all - so there was nothing to tab onto, nothing to highlight and nothing
+    for SPACE to activate, which is exactly what the demo looked like. }
+  Save := TFormAction.Create(FForm, 'save', 'save');
+  Save.IsDefault := True;
+  Save.OnActivate := HandleSave;
+  Cancel := TFormAction.Create(FForm, 'cancel', 'cancel');
+  Cancel.OnActivate := HandleCancel;
 
   { A textarea: the same field shape, three rows of word-wrapped text. }
   with TTextAreaField.Create(FForm, 'notes') do
@@ -151,6 +166,18 @@ begin
       + LineEnding;
   FStatus := Rep;
   Log('submit -> ' + IntToStr(Length(AValues)) + ' values');
+end;
+
+procedure TFormDemoModal.HandleSave;
+begin
+  Log('click/space: save');
+  FForm.Submit;
+end;
+
+procedure TFormDemoModal.HandleCancel;
+begin
+  Log('click/space: cancel -> quit');
+  FCloseRequested := True;
 end;
 
 procedure TFormDemoModal.HandleInvalid;
@@ -322,7 +349,11 @@ begin
     Avail.W := Bounds.W - 4;
     Avail.H := Surface.Height;
     { The form's own height, plus the frame's chrome and the CTA footer. }
-    Bounds.H := Dlg.Form.Measure(Avail).H + 6;
+    { Fields (which now include the CTA rows) + the status row + a gap + four
+      log rows + the frame's chrome and footer. Sized from the parts rather than
+      guessed, because a dialog one row short silently clips the last log line
+      and looks like the log is broken. }
+    Bounds.H := Dlg.Form.Measure(Avail).H + 10;
     if Bounds.H > Surface.Height then
       Bounds.H := Surface.Height;
     Wrap.Arrange(Bounds);
