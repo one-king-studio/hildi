@@ -160,6 +160,7 @@ type
     FItems: TStringArray;
     FIndex: Integer;
     FAllowEmpty: Boolean;
+    FExpanded: Boolean;
   protected
     function FieldValid: Boolean; override;
     procedure RenderField(const S: ISurface; const ARow: TRect); override;
@@ -174,7 +175,14 @@ type
     function Value: string; override;
     procedure SetValue(const AValue: string); override;
     function HandleEvent(const E: TInputEvent): Boolean; override;
+    { The list, drawn separately from the field so it can sit ON TOP of the
+      fields below it. TForm calls this after every field, because a form clips
+      its render to its own bounds and a dropdown painted in field order would be
+      covered by the next field. }
+    procedure RenderOverlay(const S: ISurface);
+    function OverlayRows: Integer;
     property AllowEmpty: Boolean read FAllowEmpty write FAllowEmpty;
+    property Expanded: Boolean read FExpanded write FExpanded;
   end;
 
   { An OPTIONAL number. Empty means ABSENT (HasValue = False), never zero:
@@ -308,6 +316,14 @@ begin
   Result := DefaultFormatSettings;
   Result.DecimalSeparator := '.';
   Result.ThousandSeparator := #0;
+end;
+
+function IfThen(ACond: Boolean; const AIfTrue, AIfFalse: TAttr): TAttr;
+begin
+  if ACond then
+    Result := AIfTrue
+  else
+    Result := AIfFalse;
 end;
 
 function Rc(AX, AY, AW, AH: Integer): TRect;
@@ -607,6 +623,46 @@ begin
   inherited Create(AForm, AName);
   FIndex := 0;
   FAllowEmpty := False;
+  FExpanded := False;
+end;
+
+function TPickField.OverlayRows: Integer;
+begin
+  if FExpanded then
+    Result := Length(FItems)
+  else
+    Result := 0;
+end;
+
+procedure TPickField.RenderOverlay(const S: ISurface);
+var
+  Ctl: TRect;
+  Attr, SelAttr: TAttr;
+  I, J: Integer;
+  C: TCell;
+  T: UnicodeString;
+begin
+  if not FExpanded then
+    Exit;
+  Ctl := ControlRect;
+  { Directly under the control, one row per item. }
+  Attr := OnBg(FForm.Theme.Text, FForm.Theme.RaisedBg);
+  SelAttr := OnBg(FForm.Theme.Text, FForm.Theme.SunkenBg);
+  for I := 0 to High(FItems) do
+  begin
+    S.FillRect(Rc(Ctl.X, Ctl.Y + 1 + I, Ctl.W, 1),
+      IfThen(I = FIndex, SelAttr, Attr));
+    T := UnicodeString('  ' + FItems[I]);
+    C := Default(TCell);
+    C.Attr := IfThen(I = FIndex, SelAttr, Attr);
+    for J := 1 to Length(T) do
+    begin
+      if J > Ctl.W then
+        Break;
+      C.Ch := UnicodeString(T[J]);
+      S.Put(Ctl.X + J - 1, Ctl.Y + 1 + I, C);
+    end;
+  end;
 end;
 
 procedure TPickField.SetItems(const AItems: array of string);
@@ -720,7 +776,49 @@ begin
   Result := False;
   if E.Kind <> ikKey then
     Exit;
+
+  { While the list is OPEN it owns the arrows and the return key, so the
+    operator is choosing from what they can see rather than cycling blind. }
+  if FExpanded then
+  begin
+    case E.Key.Kind of
+      kkUp:
+        begin
+          Cycle(-1);
+          Result := True;
+        end;
+      kkDown:
+        begin
+          Cycle(1);
+          Result := True;
+        end;
+      kkEnter:
+        begin
+          FExpanded := False;
+          if FForm <> nil then
+            FForm.FieldChanged(Self);
+          Result := True;
+        end;
+      kkEscape:
+        begin
+          FExpanded := False;
+          Result := True;
+        end;
+    else
+      Result := False;
+    end;
+    Exit;
+  end;
+
   case E.Key.Kind of
+    kkEnter:
+      begin
+        { Open the list. With no items there is nothing to show, so the key is
+          not consumed and Enter can still submit the form. }
+        Result := ItemCount > 0;
+        if Result then
+          FExpanded := True;
+      end;
     kkLeft:
       begin
         Cycle(-1);
@@ -1077,11 +1175,23 @@ begin
 end;
 
 procedure TForm.Render(const S: ISurface);
+var
+  I: Integer;
+  P: TPickField;
 begin
   if (FBounds.W <= 0) or (FBounds.H <= 0) then
     Exit;
   S.PushClip(FBounds);
   RenderContent(S);
+  { Overlays LAST. A dropdown must sit on top of the fields below it, and this
+    form renders in registration order - so drawing a list with its own field
+    would put the next field's label straight through it. }
+  for I := 0 to High(FFields) do
+    if (FFields[I] is TPickField) and FFields[I].Visible then
+    begin
+      P := TPickField(FFields[I]);
+      P.RenderOverlay(S);
+    end;
   S.PopClip;
 end;
 
@@ -1126,10 +1236,23 @@ end;
 function TForm.HandleEvent(const E: TInputEvent): Boolean;
 var
   F: TFormField;
+  P: TPickField;
+  I: Integer;
 begin
   Result := False;
   if E.Kind <> ikKey then
     Exit;
+
+  { An OPEN dropdown traps the keys, even if the operator has since moved focus -
+    otherwise Down would move focus instead of the highlighted item, and the list
+    would stay open with a selection nobody can change. }
+  for I := 0 to High(FFields) do
+    if (FFields[I] is TPickField) and FFields[I].Visible then
+    begin
+      P := TPickField(FFields[I]);
+      if P.Expanded then
+        Exit(P.HandleEvent(E));
+    end;
   case E.Key.Kind of
     kkTab:
       begin

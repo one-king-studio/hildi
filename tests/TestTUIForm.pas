@@ -78,6 +78,12 @@ type
     procedure TestFormLaysFieldsTwoRowsEachFullWidth;
     procedure TestCaretIsInertUntilFocused;
 
+    { Dropdown overlay }
+    procedure TestPickExpandsOnEnter;
+    procedure TestExpandedPickMovesWithoutChangingFocus;
+    procedure TestEnterChoosesAndCloses;
+    procedure TestExpandedPickRendersTheList;
+
     { Textarea }
     procedure TestTextAreaTakesMoreRowsThanATextField;
     procedure TestTextAreaHoldsMultipleLines;
@@ -659,6 +665,120 @@ begin
     A.Focused := True;
     AssertTrue('the focused field has one', A.Edit.Active);
   finally
+    F.Free;
+  end;
+end;
+
+{ --- Dropdown overlay --- }
+
+function EnterKey: TInputEvent;
+begin
+  Result := Default(TInputEvent);
+  Result.Kind := ikKey;
+  Result.Key.Kind := kkEnter;
+end;
+
+function UpKey: TInputEvent;
+begin
+  Result := Default(TInputEvent);
+  Result.Kind := ikKey;
+  Result.Key.Kind := kkUp;
+end;
+
+procedure TFormTest.TestPickExpandsOnEnter;
+var
+  F: TForm;
+  P: TPickField;
+begin
+  F := TForm.Create(FTheme);
+  try
+    P := TPickField.Create(F, 'provider');
+    P.SetItems(['alpha', 'beta']);
+    P.Focused := True;
+    AssertFalse('closed to begin with', P.Expanded);
+    { Enter opens the list rather than submitting, so the operator can SEE the
+      choices instead of cycling blind. }
+    AssertTrue('enter consumed', F.HandleEvent(EnterKey));
+    AssertTrue('and the list is open', P.Expanded);
+  finally
+    F.Free;
+  end;
+end;
+
+procedure TFormTest.TestExpandedPickMovesWithoutChangingFocus;
+var
+  F: TForm;
+  P: TPickField;
+  Other: TTextField;
+begin
+  F := TForm.Create(FTheme);
+  try
+    P := TPickField.Create(F, 'provider');
+    P.SetItems(['alpha', 'beta', 'gamma']);
+    Other := TTextField.Create(F, 'name');
+    P.Focused := True;
+    F.HandleEvent(EnterKey);
+    AssertEquals('starts on the first', 'alpha', P.Value);
+    { While the list is OPEN, Down moves the HIGHLIGHT - not the form's focus.
+      Otherwise the list stays open with a selection nobody can change. }
+    F.HandleEvent(UpKey);
+    AssertEquals('up moved the highlight, wrapping', 'gamma', P.Value);
+    AssertTrue('focus did not move to the other field',
+      F.FocusedField <> Other);
+  finally
+    F.Free;
+  end;
+end;
+
+procedure TFormTest.TestEnterChoosesAndCloses;
+var
+  F: TForm;
+  P: TPickField;
+begin
+  F := TForm.Create(FTheme);
+  try
+    P := TPickField.Create(F, 'provider');
+    P.SetItems(['alpha', 'beta']);
+    P.Focused := True;
+    F.HandleEvent(EnterKey);
+    P.Cycle(1);
+    AssertTrue('open', P.Expanded);
+    F.HandleEvent(EnterKey);
+    AssertFalse('enter chose and closed', P.Expanded);
+    AssertEquals('keeping the choice', 'beta', P.Value);
+  finally
+    F.Free;
+  end;
+end;
+
+procedure TFormTest.TestExpandedPickRendersTheList;
+var
+  F: TForm;
+  P: TPickField;
+  M: TSurfaceMemory;
+begin
+  F := TForm.Create(FTheme);
+  M := TSurfaceMemory.Create(30, 12);
+  try
+    P := TPickField.Create(F, 'provider');
+    P.SetItems(['alpha', 'beta']);
+    P.Focused := True;
+    F.Arrange(Rc(0, 0, 30, 12));
+    M.SetScreenBg(FTheme.Bg);
+    { Closed: no list. }
+    F.Render(M);
+    AssertTrue('no list while closed',
+      Pos('beta', string(UTF8Encode(M.RowText(3, 0, 30)))) = 0);
+    { Open: the items appear BELOW the control, drawn by the form as an overlay
+      so the next field cannot paint through them. }
+    P.Expanded := True;
+    F.Render(M);
+    AssertTrue('the first item is drawn',
+      Pos('alpha', string(UTF8Encode(M.RowText(2, 0, 30)))) > 0);
+    AssertTrue('and the second', 
+      Pos('beta', string(UTF8Encode(M.RowText(3, 0, 30)))) > 0);
+  finally
+    M.Free;
     F.Free;
   end;
 end;
