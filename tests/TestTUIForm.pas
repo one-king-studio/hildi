@@ -257,6 +257,14 @@ begin
     F.Arrange(Rc(0, 0, 30, 4));
     M.SetScreenBg(FTheme.Bg);
     T.Arrange(Rc(0, 0, 30, 1));
+    { BEFORE a submit the field says nothing: an empty required field is not
+      wrong yet, it is simply unfilled. }
+    T.Render(M);
+    AssertTrue('no error before the operator asks for a verdict',
+      Pos('required', string(UTF8Encode(M.RowText(0, 0, 30)))) = 0);
+
+    { Submit asks the question, so the answer may be shown. }
+    T.ShowError := True;
     T.Render(M);
     { The error must be DRAWN. FError set with nothing painting it is how
       "name is required" went unseen for weeks. }

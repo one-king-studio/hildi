@@ -72,6 +72,7 @@ type
     FName: string;
     FLabel: string;
     FForceInvalid: Boolean;
+    FShowError: Boolean;
   protected
     { Whether THIS field's value is acceptable. May consult FForm.ValueOf for a
       cross-field rule - that is the whole reason the field keeps a form link. }
@@ -91,6 +92,10 @@ type
     function Value: string; virtual;
     procedure SetValue(const AValue: string); virtual;
     procedure Render(const S: ISurface); override;
+    { Label + control. A kind that needs more rows overrides; a kind that does
+      NOT override would otherwise inherit TWidget.Measure, which returns 0 and
+      makes the form size itself too small. }
+    function Measure(const AAvail: TSize): TSize; override;
     { Focus drives the caret: this is the ONE place a kind learns it is active. }
     procedure FocusChanged; override;
     property Form: TForm read FForm;
@@ -105,6 +110,11 @@ type
     { A host can mark a field invalid for a reason the field cannot know (a
       server-side rejection), without inventing a second error channel. }
     property ForceInvalid: Boolean read FForceInvalid write FForceInvalid;
+    { Whether an error may be DRAWN. Off until the form has been submitted once:
+      an empty required field is not wrong yet, it is simply unfilled, and
+      shouting at a form the operator has not touched reads as broken. This is
+      the piece that replaces a blur state machine - one flag, set by Submit. }
+    property ShowError: Boolean read FShowError write FShowError;
   end;
 
   { A single line of text. Composes TPromptLine rather than replacing it, so
@@ -252,6 +262,8 @@ type
     FOnInvalid: TFormEvent;
     FOnDirty: TFormEvent;
     function IndexOfField(const AName: string): Integer;
+    { The one height rule, shared by Measure and Arrange. }
+    function FieldHeight(AIndex: Integer; const AAvail: TSize): Integer;
   protected
     procedure RenderContent(const S: ISurface); virtual;
   public
@@ -382,6 +394,7 @@ begin
   FName := AName;
   FLabel := AName;
   FForceInvalid := False;
+  FShowError := False;
   if AForm <> nil then
     { Registration happens ONCE, here. An Add that registered too would make the
       second call a duplicate-name error for a field that is not a duplicate. }
@@ -418,9 +431,13 @@ end;
 procedure TFormField.PaintError(const S: ISurface; const ARow: TRect);
 var
   Err: string;
-  X: Integer;
+  X, I: Integer;
   C: TCell;
 begin
+  { A forced-invalid field is the host saying "this was rejected", which must be
+    visible immediately. Otherwise nothing shows until Submit. }
+  if not (FShowError or FForceInvalid) then
+    Exit;
   Err := ErrorText;
   { A forced-invalid field with no message still has to say SOMETHING, or the
     operator sees a rejected value with no reason. }
@@ -431,10 +448,17 @@ begin
   X := ARow.X + ARow.W - StringWidth(UnicodeString(Err));
   if X < ARow.X then
     X := ARow.X;
+  { One cluster per cell. Putting a whole string in one TCell worked by luck on
+    a memory surface and is wrong on a terminal: a cell holds ONE grapheme. }
   C := Default(TCell);
-  C.Ch := UnicodeString(Err);
   C.Attr := DefaultAttr;
-  S.Put(X, ARow.Y, C);
+  for I := 1 to Length(Err) do
+  begin
+    if X + I - 1 > ARow.X + ARow.W - 1 then
+      Break;
+    C.Ch := UnicodeString(Err[I]);
+    S.Put(X + I - 1, ARow.Y, C);
+  end;
 end;
 
 procedure TFormField.RenderField(const S: ISurface; const ARow: TRect);
@@ -445,6 +469,13 @@ end;
 procedure TFormField.FocusChanged;
 begin
   { A kind with a caret overrides; the base has nothing to repaint. }
+end;
+
+function TFormField.Measure(const AAvail: TSize): TSize;
+begin
+  Result := Default(TSize);
+  Result.W := AAvail.W;
+  Result.H := FieldRows;
 end;
 
 function TFormField.ControlRect: TRect;
@@ -1023,6 +1054,21 @@ begin
   FFields[High(FFields)] := AField;
 end;
 
+function TForm.FieldHeight(AIndex: Integer; const AAvail: TSize): Integer;
+var
+  Want: TSize;
+begin
+  { THE single rule for how tall a field is. Measure and Arrange must agree or
+    the dialog is sized from a number the layout does not use - the same class of
+    bug the rendering guideline records for the chat stack. A field that reports
+    nothing falls back to the standard two rows. }
+  Want := FFields[AIndex].Measure(AAvail);
+  if Want.H < 1 then
+    Result := FieldRows
+  else
+    Result := Want.H;
+end;
+
 function TForm.IndexOfField(const AName: string): Integer;
 var
   I: Integer;
@@ -1093,7 +1139,10 @@ var
   I: Integer;
 begin
   for I := 0 to High(FFields) do
+  begin
     FFields[I].ForceInvalid := False;
+    FFields[I].ShowError := False;
+  end;
   FState := fsPristine;
 end;
 
@@ -1107,6 +1156,11 @@ begin
   for I := 0 to High(FFields) do
     if FFields[I] is TNumberField then
       TNumberField(FFields[I]).Commit;
+
+  { From here on the form may show why a field is wrong: the operator has asked
+    for a verdict, so giving one is answerable rather than nagging. }
+  for I := 0 to High(FFields) do
+    FFields[I].ShowError := True;
 
   if not Valid then
   begin
@@ -1205,13 +1259,13 @@ begin
     form-level message line. }
   Result.H := 1;
   for I := 0 to High(FFields) do
-    Inc(Result.H, FFields[I].Measure(AAvail).H);
+    Inc(Result.H, FieldHeight(I, AAvail));
 end;
 
 procedure TForm.Arrange(const ABounds: TRect);
 var
-  I, Y: Integer;
-  Avail, Want: TSize;
+  I, Y, Want: Integer;
+  Avail: TSize;
 begin
   inherited Arrange(ABounds);
   { Full width, two rows each, in registration order - the order the operator
@@ -1225,11 +1279,9 @@ begin
     Avail := Default(TSize);
     Avail.W := ABounds.W;
     Avail.H := ABounds.H;
-    Want := FFields[I].Measure(Avail);
-    if Want.H < 1 then
-      Want.H := FieldRows;
-    FFields[I].Arrange(Rc(ABounds.X, Y, ABounds.W, Want.H));
-    Inc(Y, Want.H);
+    Want := FieldHeight(I, Avail);
+    FFields[I].Arrange(Rc(ABounds.X, Y, ABounds.W, Want));
+    Inc(Y, Want);
   end;
 end;
 

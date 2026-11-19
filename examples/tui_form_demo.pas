@@ -148,6 +148,7 @@ end;
 procedure TFormDemoModal.RenderContent(const S: ISurface);
 var
   Inner: TRect;
+  Avail: TSize;
   I: Integer;
   W: Integer;
   C: TCell;
@@ -160,9 +161,14 @@ begin
   if FForm <> nil then
     FForm.Render(S);
 
-  { The status panel, under the fields. Drawn here rather than as a field because
-    it reports the FORM's verdict, not any one field's. }
-  Y := Inner.Y + FForm.FieldCount + 1;
+  { The status panel, under the fields. Its start is the form's MEASURED height,
+    not its field count: every field is two rows (label + control) and a textarea
+    is more, so counting fields put this straight through the middle of the
+    form. }
+  Avail := Default(TSize);
+  Avail.W := Inner.W;
+  Avail.H := Inner.H;
+  Y := Inner.Y + FForm.Measure(Avail).H + 1;
   if Y >= Inner.Y + Inner.H then
     Exit;
   W := 0;
@@ -211,6 +217,7 @@ var
   Dlg: TFormDemoModal;
   Wrap: TContainer;
   Bounds: TRect;
+  Avail: TSize;
 
 begin
   Theme := DarkTheme;
@@ -238,7 +245,16 @@ begin
 
     Bounds := Default(TRect);
     Bounds.W := 62;
-    Bounds.H := 20;
+    { Size to the CONTENT, not to TModal's 80% cap. Measure applies the cap and
+      knows nothing about the form's height, so a capped dialog is a big box with
+      a small form stuck at the top - which is exactly what looked wrong. }
+    Avail := Default(TSize);
+    Avail.W := Bounds.W - 4;
+    Avail.H := Surface.Height;
+    { The form's own height, plus the frame's chrome and the CTA footer. }
+    Bounds.H := Dlg.Form.Measure(Avail).H + 6;
+    if Bounds.H > Surface.Height then
+      Bounds.H := Surface.Height;
     Wrap.Arrange(Bounds);
 
     while App.Step do
