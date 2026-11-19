@@ -292,6 +292,7 @@ type
     FOnSubmit: TFormSubmitEvent;
     FOnInvalid: TFormEvent;
     FOnDirty: TFormEvent;
+    FFocusSeeded: Boolean;
     function IndexOfField(const AName: string): Integer;
     { The one height rule, shared by Measure and Arrange. }
     function FieldHeight(AIndex: Integer; const AAvail: TSize): Integer;
@@ -1140,6 +1141,7 @@ begin
   FTheme := ATheme;
   FState := fsPristine;
   FFocused := 0;
+  FFocusSeeded := False;
 end;
 
 destructor TForm.Destroy;
@@ -1402,6 +1404,15 @@ var
   Avail: TSize;
 begin
   inherited Arrange(ABounds);
+  { THE FIRST FIELD IS FOCUSED from the first layout. Before this no field was
+    marked focused, so the first TAB advanced from index 0 to index 1 and landed
+    on the SECOND field - the off-by-one the operator saw. }
+  if (not FFocusSeeded) and (Length(FFields) > 0) then
+  begin
+    FFocusSeeded := True;
+    FFocused := 0;
+    FFields[0].Focused := True;
+  end;
   { Full width, two rows each, in registration order - the order the operator
     sees. A field is never narrower than the form: a constrained field is a
     LAYOUT decision, and v1 has one column. }
@@ -1427,6 +1438,28 @@ var
   I: Integer;
 begin
   Result := False;
+
+  { MOUSE: click a field (its control OR its label row) and it takes focus, then
+    the event goes to it. Without this arm the form dropped every mouse event -
+    `if E.Kind <> ikKey then Exit` - so clicking a text field did nothing and a
+    CTA could never be clicked. }
+  if E.Kind = ikMouse then
+  begin
+    for I := 0 to High(FFields) do
+      if FFields[I].Visible and FFields[I].HitTest(E.Mouse.X, E.Mouse.Y) then
+      begin
+        if not FFields[I].Focused then
+        begin
+          if (FFocused >= 0) and (FFocused <= High(FFields)) then
+            FFields[FFocused].Focused := False;
+          FFocused := I;
+          FFields[I].Focused := True;
+        end;
+        Exit(FFields[I].HandleEvent(E));
+      end;
+    Exit(False);
+  end;
+
   if E.Kind <> ikKey then
     Exit;
 

@@ -28,6 +28,15 @@ uses
   TUISurfaceVideo, TUIInputTerminal,
   TUIWidgetsPanel, TUIWidgetsText, TUIWidgetsModal, TUIWidgetsForm;
 
+function Rc(AX, AY, AW, AH: Integer): TRect;
+begin
+  Result := Default(TRect);
+  Result.X := AX;
+  Result.Y := AY;
+  Result.W := AW;
+  Result.H := AH;
+end;
+
 function KeyName(const E: TInputEvent): string;
 begin
   if E.Kind <> ikKey then
@@ -218,75 +227,63 @@ end;
 
 procedure TFormDemoModal.ArrangeContent(const AInner: TRect);
 begin
-  if FForm <> nil then
-    FForm.Arrange(AInner);
+  { Nothing: RenderContent places the form below the status block, so arranging
+    it here as well would fight that and the two would disagree. }
 end;
 
 procedure TFormDemoModal.RenderContent(const S: ISurface);
 var
   Inner: TRect;
-  Avail: TSize;
-  I: Integer;
-  W: Integer;
   C: TCell;
   Line: string;
-  Y: Integer;
+  Y, I, W: Integer;
+
+  procedure Put(const AText: string; const AAttr: TAttr);
+  var
+    K: Integer;
+  begin
+    C := Default(TCell);
+    C.Attr := AAttr;
+    for K := 1 to Length(AText) do
+    begin
+      if W >= Inner.W then
+        Break;
+      C.Ch := UnicodeString(AText[K]);
+      S.Put(Inner.X + W, Inner.Y + Y, C);
+      Inc(W);
+    end;
+  end;
+
 begin
   Inner := InnerRect;
   if (Inner.W <= 0) or (Inner.H <= 0) then
     Exit;
-  if FForm <> nil then
-    FForm.Render(S);
 
-  { The status panel, under the fields. Its start is the form's MEASURED height,
-    not its field count: every field is two rows (label + control) and a textarea
-    is more, so counting fields put this straight through the middle of the
-    form. }
-  Avail := Default(TSize);
-  Avail.W := Inner.W;
-  Avail.H := Inner.H;
-  Y := Inner.Y + FForm.Measure(Avail).H + 1;
-  if Y >= Inner.Y + Inner.H then
-    Exit;
+  { THE STATUS GOES FIRST, at the top of the dialog. It used to be drawn BELOW
+    the fields and was clipped off whenever the dialog was shorter than the form
+    plus the log - which is why the operator never saw it. At the top it cannot
+    be clipped by anything the form does. }
+  Y := 0;
   W := 0;
-  for I := 1 to Length(FStatus) do
-  begin
-    if FStatus[I] = #10 then
-    begin
-      Inc(Y);
-      W := 0;
-      if Y >= Inner.Y + Inner.H then
-        Exit;
-      Continue;
-    end;
-    if W >= Inner.W then
-      Continue;
-    C := Default(TCell);
-    Line := Copy(FStatus, I, 1);
-    C.Ch := UnicodeString(Line);
-    C.Attr := DefaultAttr;
-    S.Put(Inner.X + W, Y, C);
-    Inc(W);
-  end;
+  Put(FStatus, Theme.Muted);
 
-  { The event log, below the status. Dimmed, because it is a diagnostic and not
-    the content of the form. }
-  Inc(Y, 2);
+  { The event log under the status, dimmed: a diagnostic, not content. }
   for I := 0 to FEvents.Count - 1 do
   begin
-    if Y >= Inner.Y + Inner.H then
-      Exit;
-    Line := '- ' + FEvents[I];
-    C := Default(TCell);
-    C.Attr := Theme.Muted;
-    for W := 1 to Length(Line) do
-    begin
-      if W > Inner.W then
-        Break;
-      C.Ch := UnicodeString(Line[W]);
-      S.Put(Inner.X + W - 1, Y, C);
-    end;
+    if Y + 1 >= Inner.H then
+      Break;
     Inc(Y);
+    W := 0;
+    Line := '- ' + FEvents[I];
+    Put(Line, Theme.Muted);
+  end;
+
+  { The form fills the space BELOW the status block. }
+  if FForm <> nil then
+  begin
+    FForm.Arrange(Rc(Inner.X, Inner.Y + Y + 2, Inner.W,
+      Inner.H - Y - 2));
+    FForm.Render(S);
   end;
 end;
 

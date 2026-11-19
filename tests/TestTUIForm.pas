@@ -108,6 +108,9 @@ type
     procedure TestShiftTabGoesBackwards;
 
     { Focus }
+    procedure TestFirstFieldIsFocusedAfterArrange;
+    procedure TestClickingAFieldFocusesIt;
+    procedure TestClickingACtasLabelRowFocusesIt;
     procedure TestFocusMovesBetweenFields;
 
     { Parsing helpers }
@@ -1120,6 +1123,82 @@ begin
     AssertTrue('back to b', F.FocusedField = B);
     F.HandleEvent(E);
     AssertTrue('back to a', F.FocusedField = A);
+  finally
+    F.Free;
+  end;
+end;
+
+{ --- Focus from layout and from clicks --- }
+
+procedure TFormTest.TestFirstFieldIsFocusedAfterArrange;
+var
+  F: TForm;
+  A, B: TTextField;
+begin
+  F := TForm.Create(FTheme);
+  try
+    A := TTextField.Create(F, 'a');
+    B := TTextField.Create(F, 'b');
+    F.Arrange(Rc(0, 0, 40, 10));
+    { Without this the first TAB advanced from index 0 to index 1 and landed on
+      the SECOND field, because nothing was marked focused to begin with. }
+    AssertTrue('the first field is focused', A.Focused);
+    AssertTrue('and it is the form''s focus', F.FocusedField = A);
+  finally
+    F.Free;
+  end;
+end;
+
+procedure TFormTest.TestClickingAFieldFocusesIt;
+var
+  F: TForm;
+  A, B: TTextField;
+  E: TInputEvent;
+begin
+  F := TForm.Create(FTheme);
+  try
+    A := TTextField.Create(F, 'a');
+    B := TTextField.Create(F, 'b');
+    F.Arrange(Rc(0, 0, 40, 12));
+    AssertTrue('a starts focused', A.Focused);
+    E := Default(TInputEvent);
+    E.Kind := ikMouse;
+    E.Mouse.Button := mbLeft;
+    E.Mouse.Action := maPress;
+    { The control row of the second field. }
+    E.Mouse.X := B.Bounds.X + 1;
+    E.Mouse.Y := B.Bounds.Y + 1;
+    F.HandleEvent(E);
+    { The form used to drop every mouse event, so clicking a text field did
+      nothing at all. }
+    AssertTrue('the click focused b', B.Focused);
+    AssertFalse('and unfocused a', A.Focused);
+  finally
+    F.Free;
+  end;
+end;
+
+procedure TFormTest.TestClickingACtasLabelRowFocusesIt;
+var
+  F: TForm;
+  A: TFormAction;
+  E: TInputEvent;
+begin
+  F := TForm.Create(FTheme);
+  try
+    TTextField.Create(F, 'name');
+    A := TFormAction.Create(F, 'save', 'save');
+    F.Arrange(Rc(0, 0, 40, 12));
+    E := Default(TInputEvent);
+    E.Kind := ikMouse;
+    E.Mouse.Button := mbLeft;
+    E.Mouse.Action := maPress;
+    { ANYWHERE in the field's bounds, label row included - a field is one target,
+      not two. }
+    E.Mouse.X := A.Bounds.X;
+    E.Mouse.Y := A.Bounds.Y;
+    F.HandleEvent(E);
+    AssertTrue('clicking the CTA focuses it', A.Focused);
   finally
     F.Free;
   end;
