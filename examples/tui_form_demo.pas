@@ -101,7 +101,7 @@ begin
   FStatus := 'tab moves, enter saves, space activates a button, esc quits';
   SetTitle(' Provider ');
   Build;
-  SetFooter('enter save   tab next   esc quit');
+  SetFooter('enter save   esc quit');
 end;
 
 procedure TFormDemoModal.Build;
@@ -227,64 +227,51 @@ end;
 
 procedure TFormDemoModal.ArrangeContent(const AInner: TRect);
 begin
-  { Nothing: RenderContent places the form below the status block, so arranging
-    it here as well would fight that and the two would disagree. }
+  { The form takes the whole inner area. The status is drawn ON THE FRAME, so it
+    costs the form no rows - which is the whole point of moving it out. }
+  if FForm <> nil then
+    FForm.Arrange(AInner);
 end;
 
 procedure TFormDemoModal.RenderContent(const S: ISurface);
 var
   Inner: TRect;
+  T: string;
+  I, X: Integer;
   C: TCell;
-  Line: string;
-  Y, I, W: Integer;
-
-  procedure Put(const AText: string; const AAttr: TAttr);
-  var
-    K: Integer;
-  begin
-    C := Default(TCell);
-    C.Attr := AAttr;
-    for K := 1 to Length(AText) do
-    begin
-      if W >= Inner.W then
-        Break;
-      C.Ch := UnicodeString(AText[K]);
-      S.Put(Inner.X + W, Inner.Y + Y, C);
-      Inc(W);
-    end;
-  end;
-
 begin
   Inner := InnerRect;
   if (Inner.W <= 0) or (Inner.H <= 0) then
     Exit;
 
-  { THE STATUS GOES FIRST, at the top of the dialog. It used to be drawn BELOW
-    the fields and was clipped off whenever the dialog was shorter than the form
-    plus the log - which is why the operator never saw it. At the top it cannot
-    be clipped by anything the form does. }
-  Y := 0;
-  W := 0;
-  Put(FStatus, Theme.Muted);
-
-  { The event log under the status, dimmed: a diagnostic, not content. }
-  for I := 0 to FEvents.Count - 1 do
-  begin
-    if Y + 1 >= Inner.H then
-      Break;
-    Inc(Y);
-    W := 0;
-    Line := '- ' + FEvents[I];
-    Put(Line, Theme.Muted);
-  end;
-
-  { The form fills the space BELOW the status block. }
   if FForm <> nil then
-  begin
-    FForm.Arrange(Rc(Inner.X, Inner.Y + Y + 2, Inner.W,
-      Inner.H - Y - 2));
     FForm.Render(S);
+
+  { STATUS ON THE FRAME, not in the form's space. Drawn on the TOP BORDER row, so
+    it cannot push the fields down and cannot be clipped by them - the two things
+    that made it invisible when it lived inside the inner area.
+
+    Full TEXT brightness, not Muted: at 74/31 palette indices a dim role is
+    unreadable against the dialog's raised background, which is the other reason
+    it could not be seen. }
+  if FEvents.Count > 0 then
+    T := FEvents[FEvents.Count - 1]
+  else
+    T := FStatus;
+  T := ' ' + T + ' ';
+  X := Inner.X + Inner.W - Length(T);
+  if X < Inner.X + 2 then
+    X := Inner.X + 2;
+  C := Default(TCell);
+  C.Attr := Theme.Text;
+  for I := 1 to Length(T) do
+  begin
+    if X + I - 1 >= Inner.X + Inner.W then
+      Break;
+    C.Ch := UnicodeString(T[I]);
+    S.Put(X + I - 1, Inner.Y - 1, C);
   end;
+
 end;
 
 procedure TFormDemoModal.FooterClicked(const AKey: string);
@@ -346,11 +333,9 @@ begin
     Avail.W := Bounds.W - 4;
     Avail.H := Surface.Height;
     { The form's own height, plus the frame's chrome and the CTA footer. }
-    { Fields (which now include the CTA rows) + the status row + a gap + four
-      log rows + the frame's chrome and footer. Sized from the parts rather than
-      guessed, because a dialog one row short silently clips the last log line
-      and looks like the log is broken. }
-    Bounds.H := Dlg.Form.Measure(Avail).H + 10;
+    { The form plus the frame's chrome (top and bottom border) and the CTA
+      footer. The status lives on the frame now, so it costs nothing. }
+    Bounds.H := Dlg.Form.Measure(Avail).H + 5;
     if Bounds.H > Surface.Height then
       Bounds.H := Surface.Height;
     Wrap.Arrange(Bounds);
