@@ -89,6 +89,11 @@ type
     procedure TestTextAreaHoldsMultipleLines;
     procedure TestTextAreaRequired;
 
+    { End to end: typing actually reaches a field }
+    procedure TestTypingReachesTheFocusedField;
+    procedure TestTypingDoesNotReachAnUnfocusedField;
+    procedure TestTabWalksEveryField;
+
     { Focus }
     procedure TestFocusMovesBetweenFields;
 
@@ -855,6 +860,86 @@ begin
     AssertTrue('starts on the first', F.FocusedField = A);
     F.HandleEvent(Down);
     AssertTrue('focus moved', F.FocusedField = B);
+  finally
+    F.Free;
+  end;
+end;
+
+{ --- End to end: typing --- }
+
+function CharKey(const ACh: string): TInputEvent;
+begin
+  Result := Default(TInputEvent);
+  Result.Kind := ikKey;
+  Result.Key.Kind := kkChar;
+  Result.Key.Ch := UnicodeString(ACh);
+end;
+
+function TabKey: TInputEvent;
+begin
+  Result := Default(TInputEvent);
+  Result.Kind := ikKey;
+  Result.Key.Kind := kkTab;
+end;
+
+procedure TFormTest.TestTypingReachesTheFocusedField;
+var
+  F: TForm;
+  A: TTextField;
+begin
+  F := TForm.Create(FTheme);
+  try
+    A := TTextField.Create(F, 'name');
+    A.Focused := True;
+    { The demo looked static because NO events reached the form. This pins that a
+      key actually arrives at the focused field and lands in its value - the
+      difference between a form and a picture of one. }
+    F.HandleEvent(CharKey('h'));
+    F.HandleEvent(CharKey('i'));
+    AssertEquals('the typed text is the value', 'hi', A.Value);
+  finally
+    F.Free;
+  end;
+end;
+
+procedure TFormTest.TestTypingDoesNotReachAnUnfocusedField;
+var
+  F: TForm;
+  A, B: TTextField;
+begin
+  F := TForm.Create(FTheme);
+  try
+    A := TTextField.Create(F, 'a');
+    B := TTextField.Create(F, 'b');
+    A.Focused := True;
+    F.HandleEvent(CharKey('x'));
+    { One caret means one recipient. A field that accepted typing while another
+      had focus would be the "two cursors" bug in data form. }
+    AssertEquals('the focused field got it', 'x', A.Value);
+    AssertEquals('the unfocused one did not', '', B.Value);
+  finally
+    F.Free;
+  end;
+end;
+
+procedure TFormTest.TestTabWalksEveryField;
+var
+  F: TForm;
+  A, B, C: TTextField;
+begin
+  F := TForm.Create(FTheme);
+  try
+    A := TTextField.Create(F, 'a');
+    B := TTextField.Create(F, 'b');
+    C := TTextField.Create(F, 'c');
+    AssertTrue('starts on a', F.FocusedField = A);
+    F.HandleEvent(TabKey);
+    AssertTrue('tab to b', F.FocusedField = B);
+    F.HandleEvent(TabKey);
+    AssertTrue('tab to c', F.FocusedField = C);
+    F.HandleEvent(TabKey);
+    { Wrap, or the last field is a trap. }
+    AssertTrue('wraps to a', F.FocusedField = A);
   finally
     F.Free;
   end;
