@@ -23,10 +23,33 @@ program tui_form_demo;
 
 uses
   {$ifdef unix}cthreads, cwstring,{$endif}
-  SysUtils,
+  SysUtils, Classes,
   TUIBase, TUIInput, TUISurface, TUITheme, TUIWidget, TUIApp,
   TUISurfaceVideo, TUIInputTerminal,
   TUIWidgetsPanel, TUIWidgetsText, TUIWidgetsModal, TUIWidgetsForm;
+
+function KeyName(const E: TInputEvent): string;
+begin
+  if E.Kind <> ikKey then
+    Exit('?');
+  case E.Key.Kind of
+    kkChar:
+      if E.Key.Ch = ' ' then
+        Result := 'space'
+      else
+        Result := '"' + string(UTF8Encode(E.Key.Ch)) + '"';
+    kkEnter: Result := 'enter';
+    kkTab: Result := 'tab';
+    kkEscape: Result := 'esc';
+    kkUp: Result := 'up';
+    kkDown: Result := 'down';
+    kkLeft: Result := 'left';
+    kkRight: Result := 'right';
+    kkBackspace: Result := 'backspace';
+  else
+    Result := 'key';
+  end;
+end;
 
 type
   { The dialog: a TModal whose content is a TForm. That split is the whole point
@@ -35,6 +58,12 @@ type
   private
     FForm: TForm;
     FStatus: string;
+    { A rolling log of what actually fired, newest last. Without it the demo
+      shows the RESULT of an action but not that the action happened - and
+      "did my click register?" is the first question anyone asks of a demo. }
+    FEvents: TStringList;
+    FCloseRequested: Boolean;
+    procedure Log(const AText: string);
     procedure Build;
     procedure HandleSubmit(const AValues: TFieldValueArray);
     procedure HandleInvalid;
@@ -49,14 +78,16 @@ type
     constructor Create(const ATheme: TTheme);
     function Form: TForm;
     property Status: string read FStatus write FStatus;
+    property CloseRequested: Boolean read FCloseRequested;
   end;
 
 constructor TFormDemoModal.Create(const ATheme: TTheme);
 begin
   inherited Create(ATheme, nil, False);
+  FEvents := TStringList.Create;
   SetTitle(' Provider ');
   Build;
-  SetFooter('enter save   ctrl+x clear key   esc cancel');
+  SetFooter('enter save   tab next   esc quit');
 end;
 
 procedure TFormDemoModal.Build;
@@ -100,6 +131,15 @@ begin
   end;
 end;
 
+procedure TFormDemoModal.Log(const AText: string);
+begin
+  FEvents.Add(AText);
+  { Keep the last few: the point is to see the most recent event, not to build a
+    transcript. }
+  while FEvents.Count > 4 do
+    FEvents.Delete(0);
+end;
+
 procedure TFormDemoModal.HandleSubmit(const AValues: TFieldValueArray);
 var
   I: Integer;
@@ -110,11 +150,13 @@ begin
     Rep := Rep + '  ' + AValues[I].Name + ' = "' + AValues[I].Value + '"'
       + LineEnding;
   FStatus := Rep;
+  Log('submit -> ' + IntToStr(Length(AValues)) + ' values');
 end;
 
 procedure TFormDemoModal.HandleInvalid;
 begin
   FStatus := 'not saved - a field is invalid; see the reason beside it';
+  Log('submit refused (invalid)');
 end;
 
 function TFormDemoModal.HandleEvent(const E: TInputEvent): Boolean;
@@ -123,10 +165,18 @@ begin
     dialog passes nil - it draws the form itself. So the form never saw a key:
     no caret, no typing, nothing. Forwarding here is the fix, and it is also the
     documented way to use TModal with content you paint yourself. }
-  if (E.Kind = ikKey) and (E.Key.Kind = kkEscape) then
+  if E.Kind = ikKey then
   begin
-    Visible := False;
-    Exit(True);
+    { ESC has to EXIT THE PROGRAM, not just hide the dialog: hiding it leaves a
+      blank screen and a loop with nothing to stop it, which is the worst of both
+      worlds. The main loop watches CloseRequested. }
+    if E.Key.Kind = kkEscape then
+    begin
+      Log('esc -> quit');
+      FCloseRequested := True;
+      Exit(True);
+    end;
+    Log('key ' + KeyName(E));
   end;
   Result := FForm <> nil;
   if Result then
@@ -190,6 +240,26 @@ begin
     C.Attr := DefaultAttr;
     S.Put(Inner.X + W, Y, C);
     Inc(W);
+  end;
+
+  { The event log, below the status. Dimmed, because it is a diagnostic and not
+    the content of the form. }
+  Inc(Y, 2);
+  for I := 0 to FEvents.Count - 1 do
+  begin
+    if Y >= Inner.Y + Inner.H then
+      Exit;
+    Line := '- ' + FEvents[I];
+    C := Default(TCell);
+    C.Attr := Theme.Muted;
+    for W := 1 to Length(Line) do
+    begin
+      if W > Inner.W then
+        Break;
+      C.Ch := UnicodeString(Line[W]);
+      S.Put(Inner.X + W - 1, Y, C);
+    end;
+    Inc(Y);
   end;
 end;
 
@@ -257,8 +327,11 @@ begin
       Bounds.H := Surface.Height;
     Wrap.Arrange(Bounds);
 
-    while App.Step do
+    { Step until the app stops OR the dialog asked to quit. ESC in the dialog
+      sets the flag; without this check the program could not be exited at all. }
+    while App.Step and (not Dlg.CloseRequested) do
       ;
+    App.Stop;
   finally
     App.Free;
     Input := nil;

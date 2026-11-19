@@ -252,6 +252,37 @@ type
     property Edit: TTextEdit read FEdit;
   end;
 
+  { A CTA that is part of the form: it sits in the TAB ORDER, shows an active
+    state when focused, and fires on SPACE or a CLICK.
+
+    It is a TFormField rather than a loose TButton for one reason: the form's tab
+    order IS its field list, so anything the operator can tab onto must be
+    registered or it becomes a tab stop that highlights nothing - which is
+    exactly what the footer CTAs were.
+
+    Space is the activation key because Return already means "submit the form"
+    in a text field; a button that also took Return would make the two
+    indistinguishable while typing. }
+  TFormAction = class(TFormField)
+  private
+    FCaption: string;
+    FOnActivate: TFormEvent;
+    FDefault: Boolean;
+  protected
+    procedure RenderField(const S: ISurface; const ARow: TRect); override;
+  public
+    constructor Create(AForm: TForm; const AName: string; const ACaption: string);
+    function Measure(const AAvail: TSize): TSize; override;
+    function HandleEvent(const E: TInputEvent): Boolean; override;
+    procedure Activate;
+    property Caption: string read FCaption write FCaption;
+    property OnActivate: TFormEvent read FOnActivate write FOnActivate;
+    { The primary action: what Return submits. NOT named "Default" - that
+      shadows the Default() intrinsic inside the class, and every Default(TSize)
+      in the same class stops compiling. }
+    property IsDefault: Boolean read FDefault write FDefault;
+  end;
+
   TForm = class(TWidget)
   private
     FFields: array of TFormField;
@@ -290,6 +321,8 @@ type
     procedure FocusNext;
     procedure FocusPrev;
     function FocusedField: TFormField;
+    { The action Return submits, if any. }
+    function DefaultAction: TFormAction;
     function FirstInvalid: TFormField;
     { Told by a field when its value changed, so a host can enable a Save button
       or mark the dialog dirty. }
@@ -1018,6 +1051,87 @@ begin
   FEdit.Arrange(Rc(Ctl.X + 1, Ctl.Y, Ctl.W - 2, Ctl.H));
 end;
 
+{ --- TFormAction -------------------------------------------------------- }
+
+constructor TFormAction.Create(AForm: TForm; const AName: string;
+  const ACaption: string);
+begin
+  inherited Create(AForm, AName);
+  FCaption := ACaption;
+  FDefault := False;
+end;
+
+function TFormAction.Measure(const AAvail: TSize): TSize;
+begin
+  Result := Default(TSize);
+  { A one-row button: [ caption ]. Its own row, no separate label/control
+    split - a CTA has no value to put under a label. }
+  Result.W := StringWidth(UnicodeString(FCaption)) + 4;
+  if Result.W > AAvail.W then
+    Result.W := AAvail.W;
+  Result.H := 1;
+end;
+
+procedure TFormAction.RenderField(const S: ISurface; const ARow: TRect);
+var
+  T: UnicodeString;
+  Attr: TAttr;
+  I: Integer;
+  C: TCell;
+begin
+  { Focused gets the ACCENT, unfocused the raised surface: the active state has
+    to be visible or tabbing here looks like tabbing nowhere. }
+  if Focused then
+    Attr := OnBg(FForm.Theme.Accent, FForm.Theme.RaisedBg)
+  else
+    Attr := OnBg(FForm.Theme.Text, FForm.Theme.RaisedBg);
+  S.FillRect(ARow, Attr);
+  T := UnicodeString('[ ' + FCaption + ' ]');
+  if StringWidth(T) > ARow.W then
+    T := UnicodeString('[ ' + FCaption + ' ]');
+  C := Default(TCell);
+  C.Attr := Attr;
+  for I := 1 to Length(T) do
+  begin
+    if I > ARow.W then
+      Break;
+    C.Ch := UnicodeString(T[I]);
+    S.Put(ARow.X + I - 1, ARow.Y, C);
+  end;
+end;
+
+procedure TFormAction.Activate;
+begin
+  if Assigned(FOnActivate) then
+    FOnActivate();
+end;
+
+function TFormAction.HandleEvent(const E: TInputEvent): Boolean;
+begin
+  Result := False;
+  if Focused then
+  begin
+    { SPACE activates. Return is deliberately NOT taken here: in a text field it
+      submits the form, and a button that also answered Return would make the
+      two indistinguishable. A Default action is what Return submits. }
+    if (E.Kind = ikKey) and (E.Key.Kind = kkChar) and (E.Key.Ch = ' ') then
+    begin
+      Activate;
+      Exit(True);
+    end;
+  end;
+  { A click activates wherever the pointer is, focused or not - that is what a
+    button is. }
+  if (E.Kind = ikMouse) and (E.Mouse.Button = mbLeft) and
+     (E.Mouse.Action = maPress) and
+     (E.Mouse.X >= FBounds.X) and (E.Mouse.X < FBounds.X + FBounds.W) and
+     (E.Mouse.Y >= FBounds.Y) and (E.Mouse.Y < FBounds.Y + FBounds.H) then
+  begin
+    Activate;
+    Exit(True);
+  end;
+end;
+
 { --- TForm -------------------------------------------------------------- }
 
 constructor TForm.Create(const ATheme: TTheme);
@@ -1119,7 +1233,7 @@ var
   I: Integer;
 begin
   for I := 0 to High(FFields) do
-    if not FFields[I].Valid then
+    if (not (FFields[I] is TFormAction)) and (not FFields[I].Valid) then
       Exit(False);
   Result := True;
 end;
@@ -1148,7 +1262,7 @@ end;
 
 procedure TForm.Submit;
 var
-  I: Integer;
+  I, N: Integer;
   Values: TFieldValueArray;
 begin
   { Number fields re-parse first: validation must see the CURRENT text, not the
@@ -1175,12 +1289,22 @@ begin
     Exit;
 
   { Registration order, so a caller can rely on it. }
-  SetLength(Values, Length(FFields));
+  { ACTIONS are not values: a button has no name/value pair to submit, and
+    including it would put 'save=' in the mapping every caller then has to
+    ignore. }
+  N := 0;
   for I := 0 to High(FFields) do
-  begin
-    Values[I].Name := FFields[I].FieldName;
-    Values[I].Value := FFields[I].Value;
-  end;
+    if not (FFields[I] is TFormAction) then
+      Inc(N);
+  SetLength(Values, N);
+  N := 0;
+  for I := 0 to High(FFields) do
+    if not (FFields[I] is TFormAction) then
+    begin
+      Values[N].Name := FFields[I].FieldName;
+      Values[N].Value := FFields[I].Value;
+      Inc(N);
+    end;
   FOnSubmit(Values);
 end;
 
@@ -1204,6 +1328,16 @@ begin
   if FFocused < 0 then
     FFocused := High(FFields);
   FFields[FFocused].Focused := True;
+end;
+
+function TForm.DefaultAction: TFormAction;
+var
+  I: Integer;
+begin
+  Result := nil;
+  for I := 0 to High(FFields) do
+    if (FFields[I] is TFormAction) and TFormAction(FFields[I]).IsDefault then
+      Exit(TFormAction(FFields[I]));
 end;
 
 function TForm.FocusedField: TFormField;
@@ -1289,6 +1423,7 @@ function TForm.HandleEvent(const E: TInputEvent): Boolean;
 var
   F: TFormField;
   P: TPickField;
+  A: TFormAction;
   I: Integer;
 begin
   Result := False;
@@ -1308,7 +1443,12 @@ begin
   case E.Key.Kind of
     kkTab:
       begin
-        FocusNext;
+        { SHIFT+TAB goes backwards, like every browser and OS form. Without it
+          the only way back to a field is a full lap. }
+        if moShift in E.Key.Mods then
+          FocusPrev
+        else
+          FocusNext;
         Result := True;
       end;
     kkDown:
@@ -1327,6 +1467,17 @@ begin
     F := FocusedField;
     if F <> nil then
       Result := F.HandleEvent(E);
+    { RETURN submits when no field took it - that is what a Default action is
+      for, and it means a form can be driven without tabbing to a button. }
+    if (not Result) and (E.Key.Kind = kkEnter) then
+    begin
+      A := DefaultAction;
+      if A <> nil then
+      begin
+        A.Activate;
+        Result := True;
+      end;
+    end;
   end;
 end;
 

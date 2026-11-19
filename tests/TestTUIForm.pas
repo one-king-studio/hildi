@@ -27,11 +27,15 @@ type
     FSubmitted: Integer;
     FInvalid: Integer;
     FDirty: Integer;
+    FActivated: Integer;
     FCount: Integer;
     FNames: string;
     FValues: string;
     procedure OnInit(const AValues: TFieldValueArray);
     procedure OnBad;
+    { Counts activations. FPC delphi mode has no anonymous methods, so a button
+      callback has to be an of-object method - a real one, not a helper I invent. }
+    procedure OnActivated;
     procedure OnDirty;
     function Rc(AX, AY, AW, AH: Integer): TRect;
     function Down: TInputEvent;
@@ -94,6 +98,15 @@ type
     procedure TestTypingDoesNotReachAnUnfocusedField;
     procedure TestTabWalksEveryField;
 
+    { CTA actions }
+    procedure TestActionIsATabStop;
+    procedure TestActionActivatesOnSpace;
+    procedure TestSpaceDoesNothingWhenUnfocused;
+    procedure TestActionActivatesOnClick;
+    procedure TestActionsAreNotSubmitted;
+    procedure TestDefaultActionTakesReturn;
+    procedure TestShiftTabGoesBackwards;
+
     { Focus }
     procedure TestFocusMovesBetweenFields;
 
@@ -110,6 +123,7 @@ begin
   FSubmitted := 0;
   FInvalid := 0;
   FDirty := 0;
+  FActivated := 0;
   FCount := 0;
   FNames := '';
   FValues := '';
@@ -136,6 +150,11 @@ end;
 procedure TFormTest.OnBad;
 begin
   Inc(FInvalid);
+end;
+
+procedure TFormTest.OnActivated;
+begin
+  Inc(FActivated);
 end;
 
 procedure TFormTest.OnDirty;
@@ -948,6 +967,159 @@ begin
     F.HandleEvent(TabKey);
     { Wrap, or the last field is a trap. }
     AssertTrue('wraps to a', F.FocusedField = A);
+  finally
+    F.Free;
+  end;
+end;
+
+{ --- CTA actions --- }
+
+procedure TFormTest.TestActionIsATabStop;
+var
+  F: TForm;
+  T: TTextField;
+  A: TFormAction;
+begin
+  F := TForm.Create(FTheme);
+  try
+    T := TTextField.Create(F, 'name');
+    A := TFormAction.Create(F, 'save', 'save');
+    { The form's tab order IS its field list, so a CTA that is not registered is
+      a tab stop that highlights nothing - which is what the footer CTAs were. }
+    AssertEquals('the action is in the form', 2, F.FieldCount);
+    AssertTrue('starts on the field', F.FocusedField = T);
+    F.FocusNext;
+    AssertTrue('and tabs onto the action', F.FocusedField = A);
+    AssertTrue('which can show it is active', A.Focused);
+  finally
+    F.Free;
+  end;
+end;
+
+procedure TFormTest.TestActionActivatesOnSpace;
+var
+  F: TForm;
+  A: TFormAction;
+begin
+  F := TForm.Create(FTheme);
+  try
+    A := TFormAction.Create(F, 'save', 'save');
+    A.OnActivate := OnActivated;
+    A.Focused := True;
+    AssertTrue('space consumed', F.HandleEvent(CharKey(' ')));
+    AssertEquals('fired once', 1, FActivated);
+  finally
+    F.Free;
+  end;
+end;
+
+procedure TFormTest.TestSpaceDoesNothingWhenUnfocused;
+var
+  F: TForm;
+  A: TFormAction;
+  T: TTextField;
+begin
+  F := TForm.Create(FTheme);
+  try
+    T := TTextField.Create(F, 'name');
+    A := TFormAction.Create(F, 'save', 'save');
+    A.OnActivate := OnActivated;
+    T.Focused := True;
+    { Space is a character while typing: an unfocused button must not take it. }
+    F.HandleEvent(CharKey(' '));
+    AssertEquals('did not fire', 0, FActivated);
+    AssertEquals('the space went into the field', ' ', T.Value);
+  finally
+    F.Free;
+  end;
+end;
+
+procedure TFormTest.TestActionActivatesOnClick;
+var
+  F: TForm;
+  A: TFormAction;
+  E: TInputEvent;
+begin
+  F := TForm.Create(FTheme);
+  try
+    A := TFormAction.Create(F, 'save', 'save');
+    A.OnActivate := OnActivated;
+    F.Arrange(Rc(0, 0, 40, 10));
+    E := Default(TInputEvent);
+    E.Kind := ikMouse;
+    E.Mouse.Button := mbLeft;
+    E.Mouse.Action := maPress;
+    E.Mouse.X := A.Bounds.X;
+    E.Mouse.Y := A.Bounds.Y;
+    { A click activates without the button being focused first - that is what a
+      button is. }
+    AssertTrue('click consumed', A.HandleEvent(E));
+    AssertEquals('fired', 1, FActivated);
+  finally
+    F.Free;
+  end;
+end;
+
+procedure TFormTest.TestActionsAreNotSubmitted;
+var
+  F: TForm;
+begin
+  F := TForm.Create(FTheme);
+  try
+    F.OnSubmit := OnInit;
+    TTextField.Create(F, 'name').SetValue('x');
+    TFormAction.Create(F, 'save', 'save');
+    F.Submit;
+    { A button has no name/value pair: including it would put 'save=' in every
+      mapping a caller then has to ignore. }
+    AssertEquals('one value only', 1, FCount);
+    AssertEquals('and it is the field', 'name', FNames);
+  finally
+    F.Free;
+  end;
+end;
+
+procedure TFormTest.TestDefaultActionTakesReturn;
+var
+  F: TForm;
+  A: TFormAction;
+begin
+  F := TForm.Create(FTheme);
+  try
+    A := TFormAction.Create(F, 'save', 'save');
+    A.IsDefault := True;
+    A.OnActivate := OnActivated;
+    AssertTrue('return consumed', F.HandleEvent(EnterKey));
+    AssertEquals('the default action fired', 1, FActivated);
+  finally
+    F.Free;
+  end;
+end;
+
+procedure TFormTest.TestShiftTabGoesBackwards;
+var
+  F: TForm;
+  A, B, C: TTextField;
+  E: TInputEvent;
+begin
+  F := TForm.Create(FTheme);
+  try
+    A := TTextField.Create(F, 'a');
+    B := TTextField.Create(F, 'b');
+    C := TTextField.Create(F, 'c');
+    F.FocusNext;
+    F.FocusNext;
+    AssertTrue('on c', F.FocusedField = C);
+    E := Default(TInputEvent);
+    E.Kind := ikKey;
+    E.Key.Kind := kkTab;
+    E.Key.Mods := [moShift];
+    { SHIFT+TAB goes back, like every browser and OS form: otherwise the only
+      way back to a field is a full lap. }
+    F.HandleEvent(E);
+    AssertTrue('back to b', F.FocusedField = B);
+    F.HandleEvent(E);
+    AssertTrue('back to a', F.FocusedField = A);
   finally
     F.Free;
   end;
