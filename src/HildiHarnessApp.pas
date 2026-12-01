@@ -157,7 +157,9 @@ type
       which shape its footer takes; FProviderFormRow is what a save updates and
       what a remove deletes. }
     FProviderForm: TProviderForm;
-    FCloseProviderForm: Boolean;
+    { The form stacks OVER the list, so it needs its own host: two planes, two
+      lifecycles. Closing is LIFO - the form always closes before its list. }
+    FProviderFormHost: TModalHost;
     FProviderEditing: Boolean;
     FProviderFormRow: TProviderRow;
     FHistoryShown: Boolean;
@@ -341,7 +343,7 @@ type
     procedure SyncProviderModal;
     procedure ProviderModalAction(const AAction: string);
     procedure ShowProviderForm(const ARow: TProviderRow; AEditing: Boolean);
-    procedure CloseProviderForm;
+    procedure ProviderFormHostClosed;
     procedure ProviderFormAction(const AAction: string);
     { Verify that a provider+key actually authenticates, BEFORE it is committed.
       Uses the models endpoint: it is the cheapest call that requires auth. }
@@ -900,6 +902,8 @@ begin
   FSkillHost.OnClosed := SkillModalWasClosed;
   FDiffHost := TModalHost.Create(FApp);
   FDiffHost.OnClosed := DiffHostClosed;
+  FProviderFormHost := TModalHost.Create(FApp);
+  FProviderFormHost.OnClosed := ProviderFormHostClosed;
   FAgentHost := TModalHost.Create(FApp);
   FAgentHost.OnClosed := AgentHostClosed;
   FProviderHost := TModalHost.Create(FApp);
@@ -1203,6 +1207,7 @@ begin
   FSkillHost.Free;
   FDiffHost.Free;
   FAgentHost.Free;
+  FProviderFormHost.Free;
   FProviderHost.Free;
   FMcpHost.Free;
   FSessionsHost.Free;
@@ -3532,7 +3537,8 @@ begin
     then falls through to the environment. That is a real state, not an error. }
   if FSession.Store.DeleteProvider(Name, Err) then
   begin
-    CloseProviderForm;
+    FProviderFormHost.RequestClose;
+    FProviderFormHost.Sync;
     LoadProviders;
     SetState(psReady, 'deleted: ' + Name);
   end
@@ -3586,8 +3592,7 @@ end;
 procedure THarnessApp.ShowProviderForm(const ARow: TProviderRow;
   AEditing: Boolean);
 var
-  Wrap: TContainer;
-  R: TRect;
+  Sz: TSize;
 begin
   FProviderFormRow := ARow;
   FProviderEditing := AEditing;
@@ -3598,23 +3603,18 @@ begin
   if AEditing then
     FProviderForm.LoadFrom(ARow);
   FProviderForm.Visible := True;
-  Wrap := TContainer.Create([Fill(1), Auto, Fill(1)], [Fill(1), Auto, Fill(1)]);
-  Wrap.Add(FProviderForm, 1, 1);
-  R := Default(TRect);
-  R.W := FSurface.Width;
-  R.H := FSurface.Height;
-  Wrap.Arrange(R);
-  FApp.PushPlane(TPlane.Create(Wrap, True, True));
+  Sz := Default(TSize);
+  Sz.W := FSurface.Width;
+  Sz.H := FSurface.Height;
+  FProviderFormHost.Open(FProviderForm, Sz);
   if AEditing then
     SetState(psReady, 'Edit provider')
   else
     SetState(psReady, 'Add provider');
 end;
 
-procedure THarnessApp.CloseProviderForm;
+procedure THarnessApp.ProviderFormHostClosed;
 begin
-  if FApp.ModalActive then
-    FApp.PopPlane;
   FProviderForm := nil;
   SetState(psReady, 'Ready');
 end;
@@ -3631,7 +3631,7 @@ begin
   if AAction = 'cancel' then
   begin
     { Deferred, same reason as the list: the widget is mid-dispatch. }
-    FCloseProviderForm := True;
+    FProviderFormHost.RequestClose;
     Exit;
   end;
   if (FProviderForm = nil) or (FSession = nil) or (FSession.Store = nil) then
@@ -3642,7 +3642,8 @@ begin
       Exit;
     if FSession.Store.DeleteProvider(FProviderFormRow.Name, Err) then
     begin
-      CloseProviderForm;
+      FProviderFormHost.RequestClose;
+      FProviderFormHost.Sync;
       LoadProviders;
       SetState(psReady, 'deleted: ' + FProviderFormRow.Name);
     end
@@ -3716,7 +3717,8 @@ begin
       Exit;
     end;
   end;
-  CloseProviderForm;
+  FProviderFormHost.RequestClose;
+  FProviderFormHost.Sync;
   LoadProviders;
   SetState(psReady, 'saved: ' + Res.Name);
 end;
@@ -3952,14 +3954,9 @@ end;
 
 procedure THarnessApp.SyncProviderModal;
 begin
-  if FCloseProviderForm then
-  begin
-    FCloseProviderForm := False;
-    CloseProviderForm;
-    Exit;
-  end;
-  { The MODAL's lifecycle is the host's now; the FORM still has its own flag
-    (its own step). }
+  { Both widgets now have a host; the form's is synced too because it stacks
+    over the list and must pop before it. }
+  FProviderFormHost.Sync;
   FProviderHost.Sync;
 end;
 
