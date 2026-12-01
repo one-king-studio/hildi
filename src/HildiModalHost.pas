@@ -1,0 +1,156 @@
+unit HildiModalHost;
+{ One host for the ONE modal that is open, replacing the nine copies of the same
+  three-part ritual that grew up in HildiHarnessApp: a typed field, a
+  deferred-close Boolean, and a Sync* method that ran once per frame.
+
+  WHY THIS EXISTS. Every dialog in the app needs the same five steps:
+
+    1. wrap the widget in a 1x1-grid container and push a modal plane
+    2. remember it, so a later frame can find it
+    3. let the widget ask to be closed from INSIDE its own HandleEvent, where a
+       pop is illegal
+    4. on the next frame, pop the plane and forget it
+    5. notice when the app popped the plane itself (an unhandled Escape), so the
+       app's own state does not lie about what is on screen
+
+  Written out nine times, steps 3-5 produced nine subtly different versions of
+  the same deferred-close flag, and the fourth copy was added even after the
+  duplication was obvious. That is the signature of a missing abstraction, not
+  of carelessness: the right thing had nowhere to go.
+
+  WHAT VARIES, and is therefore NOT here: what to do when the modal closes. The
+  approval dialog restores a turn state; the others return to Ready. That is the
+  app's business, so it arrives as OnClosed. }
+
+{$mode delphi}{$H+}
+
+interface
+
+uses
+  Classes, SysUtils,
+  TUIBase, TUIWidget, TUIApp;
+
+type
+  TModalHostClosed = procedure of object;
+
+  { Owns the lifecycle of at most one modal plane.
+
+    Ownership: Open takes the widget and OWNS it for as long as it is open - the
+    plane's container frees it. Close does not free anything; it pops the plane,
+    which is what frees the widget. A caller must therefore not free a widget it
+    has handed to Open. }
+  TModalHost = class
+  private
+    FApp: TTuiApp;
+    FWidget: TWidget;
+    FCloseRequested: Boolean;
+    FOnClosed: TModalHostClosed;
+    procedure DoClose;
+  public
+    constructor Create(const AApp: TTuiApp);
+    { Push AWidget as a centred modal over the whole app surface. AWidget is owned
+      by the plane from here. ASize is the surface size the plane is arranged in.
+      Refuses to stack: a second Open while one is active raises, because two
+      modal planes over one app is always a bug in the caller. }
+    procedure Open(const AWidget: TWidget; const ASize: TSize);
+    { Ask for a close. SAFE TO CALL FROM INSIDE the widget's own HandleEvent -
+      that is the whole reason the close is deferred. }
+    procedure RequestClose;
+    { Once per frame, after input. Performs a requested close, and adopts the
+      widget hiding itself or the app popping the plane without telling us. }
+    procedure Sync;
+    { True while this host has a modal on screen. }
+    function Active: Boolean;
+    { The open widget, or nil. Typed accessors live on the app; this is the
+      untyped door for code that only needs to know something is up. }
+    property Widget: TWidget read FWidget;
+    { Called once, after the plane is gone. The app restores whatever state the
+      modal interrupted. }
+    property OnClosed: TModalHostClosed read FOnClosed write FOnClosed;
+  end;
+
+implementation
+
+constructor TModalHost.Create(const AApp: TTuiApp);
+begin
+  inherited Create;
+  FApp := AApp;
+  FWidget := nil;
+  FCloseRequested := False;
+end;
+
+function TModalHost.Active: Boolean;
+begin
+  Result := (FWidget <> nil) and FApp.ModalActive;
+end;
+
+procedure TModalHost.Open(const AWidget: TWidget; const ASize: TSize);
+var
+  Wrap: TContainer;
+  R: TRect;
+begin
+  if FWidget <> nil then
+    raise Exception.Create(
+      'TModalHost.Open: a modal is already open; close it first');
+  if AWidget = nil then
+    Exit;
+  FWidget := AWidget;
+  FCloseRequested := False;
+  { The house wrap: the widget takes the centre cell of a 1x1 grid, so it is
+    centred at whatever size it measured and the dimmed backdrop shows around
+    it. Every dialog in the app uses exactly this shape. }
+  Wrap := TContainer.Create([Fill(1), Auto, Fill(1)], [Fill(1), Auto, Fill(1)]);
+  Wrap.Add(AWidget, 1, 1);
+  R := Default(TRect);
+  R.W := ASize.W;
+  R.H := ASize.H;
+  Wrap.Arrange(R);
+  FApp.PushPlane(TPlane.Create(Wrap, True, True));
+end;
+
+procedure TModalHost.RequestClose;
+begin
+  { FLAG ONLY. A plane cannot be popped while its own widget is dispatching this
+    call - the widget would be freed underneath its own event handler. Sync
+    performs the pop on a later frame. }
+  if FWidget <> nil then
+    FCloseRequested := True;
+end;
+
+procedure TModalHost.DoClose;
+begin
+  if FApp.ModalActive then
+    FApp.PopPlane;
+  { The plane owned the wrap, which owned the widget: both are gone. }
+  FWidget := nil;
+  FCloseRequested := False;
+  if Assigned(FOnClosed) then
+    FOnClosed();
+end;
+
+procedure TModalHost.Sync;
+begin
+  if FWidget = nil then
+    Exit;
+  if FCloseRequested then
+  begin
+    DoClose;
+    Exit;
+  end;
+  { A dialog that hides itself (Visible := False) has not told us anything, and
+    the plane would otherwise stay over the transcript as an empty shell. }
+  if not FWidget.Visible then
+  begin
+    DoClose;
+    Exit;
+  end;
+  { An unhandled Escape pops the plane inside TTuiApp without telling the app.
+    Drop the dangling reference so the app's own state does not claim a modal is
+    up when none is. NOTE: OnClosed does NOT fire here - the plane is already
+    gone and the app did not initiate this, so restoring state would be guessing
+    on top of an unknown state. }
+  if not FApp.ModalActive then
+    FWidget := nil;
+end;
+
+end.

@@ -31,6 +31,7 @@ uses
   HildiSessionsModal,
   TUIWidgetsDiffviewer,
   HildiHistoryModal,
+  HildiModalHost,
   HildiSkillModal,
   HildiMcpModal,
   TUIWidgetsActions,
@@ -106,8 +107,11 @@ type
     { The skill detail dialog, opened from the composer's loaded-skills row or
       the skills panel. nil when closed. Its detail arrives as a teSkillDetail
       event, because the wire carries only identifiers in the catalogue. }
+    { Typed accessor for the open skill dialog. The LIFECYCLE lives in
+      FSkillHost; this pointer exists only so code that needs the concrete type
+      can reach it, and SkillModalWasClosed nils it when the host pops. }
     FSkillModal: TSkillModal;
-    FCloseSkillModal: Boolean;
+    FSkillHost: TModalHost;
     { The MCP management dialog (/mcp): every installed server with its
       connection, enabled and active columns. nil when closed. Reuse of a
       teMcpList/teMcpProbeResult event opens or refreshes it, so the app has one
@@ -302,9 +306,9 @@ type
       carries only identifiers in the catalogue. }
     procedure ShowSkillDetail(const E: TTurnEvent);
     procedure SkillModalLoad(const AKey: string);
-    procedure CloseSkillModal;
+    procedure SkillModalWasClosed;
     procedure SkillModalClosed(Sender: TObject);
-    procedure SyncSkillModal;
+
     { The MCP management dialog: open it from an event, refresh it in place,
       reconcile the plane after a deferred close, and act on its CTAs. }
     procedure ShowMcpModal(const ARows: TMcpRowStatusArray);
@@ -875,6 +879,10 @@ begin
   FToolBlocks := TDictionary<string, TChatItem>.Create;
   FToolPending := TDictionary<string, string>.Create;
   FApp := TTuiApp.Create(ASurface, AInput, BuildTree);
+  { One host owns the open modal's plane and its deferred close. Constructed
+    after FApp because it drives FApp's plane stack. }
+  FSkillHost := TModalHost.Create(FApp);
+  FSkillHost.OnClosed := SkillModalWasClosed;
   FApp.InputHook := PageScrub;
   FApp.ScreenBg := FTheme.Bg;
   { With no driver: if there is a session (named/resumed) we are connecting and
@@ -1165,6 +1173,9 @@ begin
   FAnsweredAsks.Free;
   FToolBlocks.Free;
   FToolPending.Free;
+  { Before FApp: the host holds a reference to it and Sync is never called again,
+    but freeing in dependency order keeps the ownership obvious. }
+  FSkillHost.Free;
   FApp.Free;
   inherited Destroy;
 end;
@@ -3211,8 +3222,7 @@ end;
 
 procedure THarnessApp.ShowSkillDetail(const E: TTurnEvent);
 var
-  Wrap: TContainer;
-  R: TRect;
+  Sz: TSize;
   D: TSkillDetail;
 begin
   { The detail arrived as an event, so the app opens the dialog here for local
@@ -3235,59 +3245,35 @@ begin
   FSkillModal.SetDetail(D);
   FSkillModal.OnLoad := SkillModalLoad;
   FSkillModal.Visible := True;
-  Wrap := TContainer.Create([Fill(1), Auto, Fill(1)], [Fill(1), Auto, Fill(1)]);
-  Wrap.Add(FSkillModal, 1, 1);
-  R := Default(TRect);
-  R.W := FSurface.Width;
-  R.H := FSurface.Height;
-  Wrap.Arrange(R);
-  FApp.PushPlane(TPlane.Create(Wrap, True, True));
+  Sz := Default(TSize);
+  Sz.W := FSurface.Width;
+  Sz.H := FSurface.Height;
+  { The host owns the wrap, the plane and the deferred close. }
+  FSkillHost.Open(FSkillModal, Sz);
   SetState(psReady, 'Skill: ' + D.Name);
 end;
 
 procedure THarnessApp.SkillModalLoad(const AKey: string);
 begin
   { The dialog reports; the host acts. Deferred close, then load. }
-  FCloseSkillModal := True;
+  FSkillHost.RequestClose;
   if FDriver <> nil then
     FDriver.LoadSkill(AKey);
 end;
 
 procedure THarnessApp.SkillModalClosed(Sender: TObject);
 begin
-  { Escape inside the dialog: its own handler is dispatching, so the pop waits
-    for SyncSkillModal. Same discipline as the diff pane. }
-  FCloseSkillModal := True;
+  { Escape inside the dialog: its own handler is dispatching, so the host
+    defers the pop to the next frame. }
+  FSkillHost.RequestClose;
 end;
 
-procedure THarnessApp.CloseSkillModal;
+procedure THarnessApp.SkillModalWasClosed;
 begin
-  if FApp.ModalActive then
-    FApp.PopPlane;
+  { The host has popped the plane, which freed the widget: drop our typed
+    accessor so nothing reaches through a dangling pointer. }
   FSkillModal := nil;
   SetState(psReady, 'Ready');
-end;
-
-procedure THarnessApp.SyncSkillModal;
-begin
-  if FCloseSkillModal then
-  begin
-    FCloseSkillModal := False;
-    CloseSkillModal;
-    Exit;
-  end;
-  { The dialog hides itself on Escape or on use. Nothing wires an OnClose event,
-    so this is where the plane is actually popped - otherwise the widget
-    disappears and an empty plane stays over the transcript. }
-  if (FSkillModal <> nil) and (not FSkillModal.Visible) then
-  begin
-    CloseSkillModal;
-    Exit;
-  end;
-  { An unhandled Escape pops the plane in TTuiApp without telling the app; clear
-    the dangling widget so the state does not lie. }
-  if (FSkillModal <> nil) and (not FApp.ModalActive) then
-    FSkillModal := nil;
 end;
 
 procedure THarnessApp.ShowMcpModal(const ARows: TMcpRowStatusArray);
@@ -4717,7 +4703,7 @@ begin
   CloseModal;
   SyncSessionsModal;
   SyncDiff;
-  SyncSkillModal;
+  FSkillHost.Sync;
   SyncProviderModal;
   SyncAgentModal;
   SyncMcpModal;
