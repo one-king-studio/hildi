@@ -100,7 +100,9 @@ type
     FSessionsShown: Boolean;
     { The diff viewer pane (nil when closed). One file's stored diff, opened by
       clicking a file row in a turn-summary block. }
+    { Typed accessor for the open diff pane; its lifecycle lives in FDiffHost. }
     FDiffViewer: TDiffViewer;
+    FDiffHost: TModalHost;
     { The shared history dialog (/undo, /redo, /revert): the same list, three
       actions. nil when closed. }
     FHistoryModal: THistoryModal;
@@ -153,7 +155,7 @@ type
     { A deferred close, for the same reason as FCloseSessions: the pane's Escape
       is dispatched from inside the pane, so the plane pop waits for the next
       Step rather than freeing the widget mid-call. }
-    FCloseDiff: Boolean;
+
     { True once the operator has dismissed the command palette with Escape. It
       stays down until the composer no longer holds a lone '/token', because
       ComposeChanged reopens the palette on every keystroke - without this a
@@ -282,7 +284,7 @@ type
     procedure SyncSessionsModal;
     { Reconcile the diff pane with the plane, like SyncSessionsModal: pop a
       requested close, and clear a dangling pane after an unhandled Escape. }
-    procedure SyncDiff;
+    procedure DiffHostClosed;
     { The diff viewer: open one file's stored diff, and close it. }
     procedure ShowDiff(ATurnId: Int64; const APath: string);
     { The shared history dialog: open it for an intent, resolve a choice, close. }
@@ -343,7 +345,7 @@ type
     procedure CloseAgentForm;
     procedure AgentFormAction(const AAction: string);
     procedure McpModalClosed;
-    procedure CloseDiff;
+
     procedure DiffClosed(Sender: TObject);
     { Subagents: feed the roster, toggle/show the agent list, spy on a child. }
     procedure HandleSubagentEvent(const E: TTurnEvent);
@@ -883,6 +885,8 @@ begin
     after FApp because it drives FApp's plane stack. }
   FSkillHost := TModalHost.Create(FApp);
   FSkillHost.OnClosed := SkillModalWasClosed;
+  FDiffHost := TModalHost.Create(FApp);
+  FDiffHost.OnClosed := DiffHostClosed;
   FApp.InputHook := PageScrub;
   FApp.ScreenBg := FTheme.Bg;
   { With no driver: if there is a session (named/resumed) we are connecting and
@@ -1176,6 +1180,7 @@ begin
   { Before FApp: the host holds a reference to it and Sync is never called again,
     but freeing in dependency order keeps the ownership obvious. }
   FSkillHost.Free;
+  FDiffHost.Free;
   FApp.Free;
   inherited Destroy;
 end;
@@ -3122,8 +3127,7 @@ var
   V: TDiffView;
   Kind: TDiffLineKind;
   Lines: TDiffPaneLineArray;
-  Wrap: TContainer;
-  R: TRect;
+  Sz: TSize;
   Err, Line: string;
   I, N: Integer;
   Found: Boolean;
@@ -3209,13 +3213,10 @@ begin
   FDiffViewer := TDiffViewer.Create(FTheme);
   FDiffViewer.OnClose := DiffClosed;
   FDiffViewer.Show(APath, Lines);
-  Wrap := TContainer.Create([Fill(1), Auto, Fill(1)], [Fill(1), Auto, Fill(1)]);
-  Wrap.Add(FDiffViewer, 1, 1);
-  R := Default(TRect);
-  R.W := FSurface.Width;
-  R.H := FSurface.Height;
-  Wrap.Arrange(R);
-  FApp.PushPlane(TPlane.Create(Wrap, True, True));
+  Sz := Default(TSize);
+  Sz.W := FSurface.Width;
+  Sz.H := FSurface.Height;
+  FDiffHost.Open(FDiffViewer, Sz);
   FDiffShown := True;
   SetState(psReady, 'Diff: ' + APath);
 end;
@@ -3995,12 +3996,9 @@ begin
   SetState(psReady, 'Ready');
 end;
 
-procedure THarnessApp.CloseDiff;
+procedure THarnessApp.DiffHostClosed;
 begin
-  if not FDiffShown then
-    Exit;
-  if FApp.ModalActive then
-    FApp.PopPlane;
+  { The host has popped the plane and freed the pane. }
   FDiffViewer := nil;
   FDiffShown := False;
   SetState(psReady, 'Ready');
@@ -4268,10 +4266,9 @@ end;
 
 procedure THarnessApp.DiffClosed(Sender: TObject);
 begin
-  { Escape inside the pane. Deferred like the sessions modal's close: the modal's
-    own handler is dispatching here, so popping the plane now would free the
-    widget mid-call. }
-  FCloseDiff := True;
+  { Escape inside the pane: its own handler is dispatching, so the host defers
+    the pop to the next frame. }
+  FDiffHost.RequestClose;
 end;
 
 procedure THarnessApp.SyncSessionsModal;
@@ -4294,25 +4291,7 @@ begin
   end;
 end;
 
-procedure THarnessApp.SyncDiff;
-begin
-  if FCloseDiff then
-  begin
-    { Escape inside the pane: the pane's own handler is dispatching, so the pop
-      waits until here. Same discipline as the sessions modal's deferred close. }
-    FCloseDiff := False;
-    CloseDiff;
-    Exit;
-  end;
-  { An unhandled Escape pops the plane in TTuiApp without telling the app; clear
-    the dangling widget and the flag so the state does not lie. }
-  if FDiffShown and (not FApp.ModalActive) then
-  begin
-    FDiffViewer := nil;
-    FDiffShown := False;
-    SetState(psReady, 'Ready');
-  end;
-end;
+
 
 procedure THarnessApp.SyncHistory;
 begin
@@ -4702,7 +4681,7 @@ begin
     fresh ask is never stacked on top of one still being answered. }
   CloseModal;
   SyncSessionsModal;
-  SyncDiff;
+  FDiffHost.Sync;
   FSkillHost.Sync;
   SyncProviderModal;
   SyncAgentModal;
