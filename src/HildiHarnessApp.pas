@@ -96,7 +96,9 @@ type
     FBusy: Boolean;
     FModal: TApprovalModal;
     { The /sessions modal (nil when closed) and its wrap. }
+    { Typed accessor for the open /sessions dialog; lifecycle in FSessionsHost. }
     FSessionsModal: TSessionsModal;
+    FSessionsHost: TModalHost;
     FSessionsShown: Boolean;
     { The diff viewer pane (nil when closed). One file's stored diff, opened by
       clicking a file row in a turn-summary block. }
@@ -172,7 +174,7 @@ type
     { A deferred close: the modal's Enter is dispatched from inside the modal, so
       popping the plane there would free the widget mid-dispatch. The swap runs
       inline; the pop waits for the next Step/OnLoop. }
-    FCloseSessions: Boolean;
+
     FPendingAskRef: string;
     { Ask refs already answered this session. A spy re-attaches on every switch
       with FromSeq=0, which means "replay the whole live turn" - so a child's ask
@@ -278,13 +280,13 @@ type
       close it. }
     procedure ShowSessions;
     procedure RefreshSessions;
-    procedure CloseSessions;
+    procedure SessionsHostClosed;
     procedure OnSessionAction(const ASessionId: string; AAction: TSessionAction);
     procedure OnSessionRename(const ASessionId, ANewTitle: string);
     { Reconcile the app's modal state with the plane state: pop a requested close,
       and clear FSessionsModal when the plane is gone (an unhandled Escape pops
       it in TTuiApp). Called each Step/OnLoop, like CloseModal. }
-    procedure SyncSessionsModal;
+
     { Reconcile the diff pane with the plane, like SyncSessionsModal: pop a
       requested close, and clear a dangling pane after an unhandled Escape. }
     procedure DiffHostClosed;
@@ -891,6 +893,8 @@ begin
   FDiffHost.OnClosed := DiffHostClosed;
   FMcpHost := TModalHost.Create(FApp);
   FMcpHost.OnClosed := McpHostClosed;
+  FSessionsHost := TModalHost.Create(FApp);
+  FSessionsHost.OnClosed := SessionsHostClosed;
   FApp.InputHook := PageScrub;
   FApp.ScreenBg := FTheme.Bg;
   { With no driver: if there is a session (named/resumed) we are connecting and
@@ -1113,7 +1117,7 @@ begin
   if (FSession <> nil) and (ASessionId = FSession.SessionId) then
   begin
     if FSessionsShown then
-      FCloseSessions := True;
+      FSessionsHost.RequestClose;
     Exit;
   end;
   { A turn in flight does not block the switch: closing the old driver DETACHES
@@ -1151,7 +1155,7 @@ begin
   { The modal raised this from inside its own event dispatch, so pop it on the
     next Step rather than freeing it mid-dispatch. }
   if FSessionsShown then
-    FCloseSessions := True;
+    FSessionsHost.RequestClose;
 end;
 
 procedure THarnessApp.BeginIdle;
@@ -1186,6 +1190,7 @@ begin
   FSkillHost.Free;
   FDiffHost.Free;
   FMcpHost.Free;
+  FSessionsHost.Free;
   FApp.Free;
   inherited Destroy;
 end;
@@ -1701,7 +1706,8 @@ begin
   { Escape closes the /sessions modal next. }
   if FSessionsShown then
   begin
-    CloseSessions;
+    FSessionsHost.RequestClose;
+    FSessionsHost.Sync;
     Exit;
   end;
   { While spying, Escape is a two-step cancel: the first press arms, the second
@@ -3087,8 +3093,7 @@ end;
 
 procedure THarnessApp.ShowSessions;
 var
-  Wrap: TContainer;
-  R: TRect;
+  Sz: TSize;
 begin
   if (FSession = nil) or (FSession.Store = nil) then
   begin
@@ -3102,23 +3107,17 @@ begin
   { Enter opens the selected session (SwitchSession closes the modal on swap). }
   FSessionsModal.OnActivate := SwitchSession;
   RefreshSessions;
-  Wrap := TContainer.Create([Fill(1), Auto, Fill(1)], [Fill(1), Auto, Fill(1)]);
-  Wrap.Add(FSessionsModal, 1, 1);
-  R := Default(TRect);
-  R.W := FSurface.Width;
-  R.H := FSurface.Height;
-  Wrap.Arrange(R);
-  FApp.PushPlane(TPlane.Create(Wrap, True, True));
+  Sz := Default(TSize);
+  Sz.W := FSurface.Width;
+  Sz.H := FSurface.Height;
+  FSessionsHost.Open(FSessionsModal, Sz);
   FSessionsShown := True;
   SetState(psReady, 'Sessions');
 end;
 
-procedure THarnessApp.CloseSessions;
+procedure THarnessApp.SessionsHostClosed;
 begin
-  if not FSessionsShown then
-    Exit;
-  if FApp.ModalActive then
-    FApp.PopPlane;
+  { The host has popped the plane and freed the widget. }
   FSessionsModal := nil;
   FSessionsShown := False;
   SetState(psReady, 'Ready');
@@ -4257,26 +4256,6 @@ begin
   FDiffHost.RequestClose;
 end;
 
-procedure THarnessApp.SyncSessionsModal;
-begin
-  if FCloseSessions then
-  begin
-    { A deferred close (Enter, or the modal's own Escape): the caller is not
-      dispatching, so it is safe to pop now. }
-    FCloseSessions := False;
-    CloseSessions;
-    Exit;
-  end;
-  { An unhandled key (Escape) pops the plane in TTuiApp without telling the app;
-    clear the dangling widget and the shown flag so the state does not lie. }
-  if FSessionsShown and (not FApp.ModalActive) then
-  begin
-    FSessionsModal := nil;
-    FSessionsShown := False;
-    SetState(psReady, 'Ready');
-  end;
-end;
-
 
 
 procedure THarnessApp.SyncHistory;
@@ -4666,7 +4645,7 @@ begin
   { Pop an answered modal (and show the next queued ask) before draining, so a
     fresh ask is never stacked on top of one still being answered. }
   CloseModal;
-  SyncSessionsModal;
+  FSessionsHost.Sync;
   FDiffHost.Sync;
   FSkillHost.Sync;
   SyncProviderModal;
