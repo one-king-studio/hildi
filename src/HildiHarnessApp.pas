@@ -134,8 +134,11 @@ type
     { The provider dialog. Unlike /mcp this needs no driver and no event: it reads
       and writes the providers table the app already owns, so there is no async
       answer to reconcile. }
+    { Typed accessor for the open /provider dialog: ProviderModalAction reads
+      SelectedName off it. Lifecycle in FProviderHost. }
     FProviderModal: TProviderModal;
-    FCloseProviderModal: Boolean;
+    FProviderHost: TModalHost;
+
     { The agent dialog. Like /provider it needs no driver: agents live in the
       store the app already owns. }
     FAgentModal: TAgentModal;
@@ -329,7 +332,9 @@ type
     { The provider management dialog: open from the store, reconcile the plane
       after a deferred close, and act on its CTAs. }
     procedure ShowProviderModal;
-    procedure CloseProviderModal;
+    procedure ProviderHostClosed;
+    { Still handles the provider FORM's deferred close; the modal moved to the
+      host. Named for the form once that migrates too. }
     procedure SyncProviderModal;
     procedure ProviderModalAction(const AAction: string);
     procedure ShowProviderForm(const ARow: TProviderRow; AEditing: Boolean);
@@ -891,6 +896,8 @@ begin
   FSkillHost.OnClosed := SkillModalWasClosed;
   FDiffHost := TModalHost.Create(FApp);
   FDiffHost.OnClosed := DiffHostClosed;
+  FProviderHost := TModalHost.Create(FApp);
+  FProviderHost.OnClosed := ProviderHostClosed;
   FMcpHost := TModalHost.Create(FApp);
   FMcpHost.OnClosed := McpHostClosed;
   FSessionsHost := TModalHost.Create(FApp);
@@ -1189,6 +1196,7 @@ begin
     but freeing in dependency order keeps the ownership obvious. }
   FSkillHost.Free;
   FDiffHost.Free;
+  FProviderHost.Free;
   FMcpHost.Free;
   FSessionsHost.Free;
   FApp.Free;
@@ -3437,8 +3445,7 @@ end;
 
 procedure THarnessApp.ShowProviderModal;
 var
-  Wrap: TContainer;
-  R: TRect;
+  Sz: TSize;
   Existing: TProviderRowArray;
   Probe: TStoreError;
 begin
@@ -3463,13 +3470,10 @@ begin
   FProviderModal := TProviderModal.Create(FTheme);
   FProviderModal.OnAction := ProviderModalAction;
   FProviderModal.Visible := True;
-  Wrap := TContainer.Create([Fill(1), Auto, Fill(1)], [Fill(1), Auto, Fill(1)]);
-  Wrap.Add(FProviderModal, 1, 1);
-  R := Default(TRect);
-  R.W := FSurface.Width;
-  R.H := FSurface.Height;
-  Wrap.Arrange(R);
-  FApp.PushPlane(TPlane.Create(Wrap, True, True));
+  Sz := Default(TSize);
+  Sz.W := FSurface.Width;
+  Sz.H := FSurface.Height;
+  FProviderHost.Open(FProviderModal, Sz);
   LoadProviders;
   SetState(psReady, 'Providers');
 end;
@@ -3483,8 +3487,8 @@ var
 begin
   if AAction = 'cancel' then
   begin
-    { Deferred: the widget is dispatching, so the pop waits for SyncProviderModal. }
-    FCloseProviderModal := True;
+    { Deferred: the widget is dispatching, so the host pops next frame. }
+    FProviderHost.RequestClose;
     Exit;
   end;
   if (FProviderModal = nil) or (FSession = nil) or (FSession.Store = nil) then
@@ -3961,22 +3965,13 @@ begin
     CloseProviderForm;
     Exit;
   end;
-  if FCloseProviderModal then
-  begin
-    FCloseProviderModal := False;
-    CloseProviderModal;
-    Exit;
-  end;
-  { An unhandled Escape pops the plane in TTuiApp without telling the app; clear
-    the dangling widget so the state does not lie. }
-  if (FProviderModal <> nil) and (not FApp.ModalActive) then
-    FProviderModal := nil;
+  { The MODAL's lifecycle is the host's now; the FORM still has its own flag
+    (its own step). }
+  FProviderHost.Sync;
 end;
 
-procedure THarnessApp.CloseProviderModal;
+procedure THarnessApp.ProviderHostClosed;
 begin
-  if FApp.ModalActive then
-    FApp.PopPlane;
   FProviderModal := nil;
   SetState(psReady, 'Ready');
 end;
