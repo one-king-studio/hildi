@@ -118,11 +118,14 @@ type
       connection, enabled and active columns. nil when closed. Reuse of a
       teMcpList/teMcpProbeResult event opens or refreshes it, so the app has one
       path whether the driver answered in-process or over the wire. }
+    { Typed accessor for the open /mcp dialog, so SetRows/SetBusy/SetHint can
+      reach the concrete type. Its lifecycle lives in FMcpHost. }
     FMcpModal: TMcpModal;
+    FMcpHost: TModalHost;
     { Deferred close, for the same reason as FCloseSkillModal: the widget sets it
       from inside its own HandleEvent, and a plane cannot be popped while its own
       widget is dispatching. }
-    FCloseMcpModal: Boolean;
+
     { The rows the dialog is CURRENTLY showing. A probe and a reconnect answer
       with one row each, so they merge into this instead of replacing it. }
     FMcpCurrentRows: TMcpRowStatusArray;
@@ -318,8 +321,7 @@ type
       with a one-row answer is what made a reconnect appear to delete every
       other server. }
     procedure MergeMcpRow(const ARow: TMcpRowStatus);
-    procedure CloseMcpModal;
-    procedure SyncMcpModal;
+    procedure McpHostClosed;
     procedure McpModalReconnect(const AKey: string);
     procedure McpModalAdd;
     { The provider management dialog: open from the store, reconcile the plane
@@ -887,6 +889,8 @@ begin
   FSkillHost.OnClosed := SkillModalWasClosed;
   FDiffHost := TModalHost.Create(FApp);
   FDiffHost.OnClosed := DiffHostClosed;
+  FMcpHost := TModalHost.Create(FApp);
+  FMcpHost.OnClosed := McpHostClosed;
   FApp.InputHook := PageScrub;
   FApp.ScreenBg := FTheme.Bg;
   { With no driver: if there is a session (named/resumed) we are connecting and
@@ -1181,6 +1185,7 @@ begin
     but freeing in dependency order keeps the ownership obvious. }
   FSkillHost.Free;
   FDiffHost.Free;
+  FMcpHost.Free;
   FApp.Free;
   inherited Destroy;
 end;
@@ -3279,8 +3284,7 @@ end;
 
 procedure THarnessApp.ShowMcpModal(const ARows: TMcpRowStatusArray);
 var
-  Wrap: TContainer;
-  R: TRect;
+  Sz: TSize;
 begin
   { Already open: replace the rows in place. A probe answers with one row and a
     reconnect with one row, so re-opening the dialog on every answer would close
@@ -3300,13 +3304,10 @@ begin
   FMcpModal.OnAdd := McpModalAdd;
   FMcpModal.OnClose := McpModalClosed;
   FMcpModal.Visible := True;
-  Wrap := TContainer.Create([Fill(1), Auto, Fill(1)], [Fill(1), Auto, Fill(1)]);
-  Wrap.Add(FMcpModal, 1, 1);
-  R := Default(TRect);
-  R.W := FSurface.Width;
-  R.H := FSurface.Height;
-  Wrap.Arrange(R);
-  FApp.PushPlane(TPlane.Create(Wrap, True, True));
+  Sz := Default(TSize);
+  Sz.W := FSurface.Width;
+  Sz.H := FSurface.Height;
+  FMcpHost.Open(FMcpModal, Sz);
   SetState(psReady, 'MCP servers');
 end;
 
@@ -3386,31 +3387,16 @@ end;
 procedure THarnessApp.McpModalClosed;
 begin
   { Escape inside the dialog: its own handler is dispatching, so the pop waits
-    for SyncMcpModal. Same discipline as the skill dialog and the diff pane. }
-  FCloseMcpModal := True;
+    for the next frame, as the skill dialog and the diff pane do. }
+  FMcpHost.RequestClose;
 end;
 
-procedure THarnessApp.CloseMcpModal;
+procedure THarnessApp.McpHostClosed;
 begin
-  if FApp.ModalActive then
-    FApp.PopPlane;
+  { The host has popped the plane and freed the widget. }
   FMcpModal := nil;
   FMcpCurrentRows := nil;
   SetState(psReady, 'Ready');
-end;
-
-procedure THarnessApp.SyncMcpModal;
-begin
-  if FCloseMcpModal then
-  begin
-    FCloseMcpModal := False;
-    CloseMcpModal;
-    Exit;
-  end;
-  { An unhandled Escape pops the plane in TTuiApp without telling the app; clear
-    the dangling widget so the state does not lie. }
-  if (FMcpModal <> nil) and (not FApp.ModalActive) then
-    FMcpModal := nil;
 end;
 
 { --- the provider dialog ------------------------------------------------ }
@@ -4685,7 +4671,7 @@ begin
   FSkillHost.Sync;
   SyncProviderModal;
   SyncAgentModal;
-  SyncMcpModal;
+  FMcpHost.Sync;
   SyncHistory;
   CheckInterruptWindow;
   DrainQueue;
