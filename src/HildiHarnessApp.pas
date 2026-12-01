@@ -150,7 +150,8 @@ type
       provider's: FAgentEditing picks the footer, FAgentFormRow is what a save
       updates and what a remove deletes. }
     FAgentForm: TAgentForm;
-    FCloseAgentForm: Boolean;
+    { Stacks over the list, so its own host. LIFO: form closes before its list. }
+    FAgentFormHost: TModalHost;
     FAgentEditing: Boolean;
     FAgentFormRow: TAgentRow;
     { The add/edit form, and the row it was opened for. FProviderEditing says
@@ -357,7 +358,7 @@ type
     procedure AgentModalAction(const AAction: string);
     procedure LoadAgents;
     procedure ShowAgentForm(const ARow: TAgentRow; AEditing: Boolean);
-    procedure CloseAgentForm;
+    procedure AgentFormHostClosed;
     procedure AgentFormAction(const AAction: string);
     procedure McpModalClosed;
 
@@ -902,6 +903,8 @@ begin
   FSkillHost.OnClosed := SkillModalWasClosed;
   FDiffHost := TModalHost.Create(FApp);
   FDiffHost.OnClosed := DiffHostClosed;
+  FAgentFormHost := TModalHost.Create(FApp);
+  FAgentFormHost.OnClosed := AgentFormHostClosed;
   FProviderFormHost := TModalHost.Create(FApp);
   FProviderFormHost.OnClosed := ProviderFormHostClosed;
   FAgentHost := TModalHost.Create(FApp);
@@ -1208,6 +1211,7 @@ begin
   FDiffHost.Free;
   FAgentHost.Free;
   FProviderFormHost.Free;
+  FAgentFormHost.Free;
   FProviderHost.Free;
   FMcpHost.Free;
   FSessionsHost.Free;
@@ -3771,8 +3775,7 @@ end;
 
 procedure THarnessApp.ShowAgentForm(const ARow: TAgentRow; AEditing: Boolean);
 var
-  Wrap: TContainer;
-  R: TRect;
+  Sz: TSize;
   Rows: TProviderRowArray;
   Names: TStringArray;
   Err: TStoreError;
@@ -3796,23 +3799,18 @@ begin
   if AEditing then
     FAgentForm.LoadFrom(ARow);
   FAgentForm.Visible := True;
-  Wrap := TContainer.Create([Fill(1), Auto, Fill(1)], [Fill(1), Auto, Fill(1)]);
-  Wrap.Add(FAgentForm, 1, 1);
-  R := Default(TRect);
-  R.W := FSurface.Width;
-  R.H := FSurface.Height;
-  Wrap.Arrange(R);
-  FApp.PushPlane(TPlane.Create(Wrap, True, True));
+  Sz := Default(TSize);
+  Sz.W := FSurface.Width;
+  Sz.H := FSurface.Height;
+  FAgentFormHost.Open(FAgentForm, Sz);
   if AEditing then
     SetState(psReady, 'Edit agent')
   else
     SetState(psReady, 'Add agent');
 end;
 
-procedure THarnessApp.CloseAgentForm;
+procedure THarnessApp.AgentFormHostClosed;
 begin
-  if FApp.ModalActive then
-    FApp.PopPlane;
   FAgentForm := nil;
   SetState(psReady, 'Ready');
 end;
@@ -3826,7 +3824,7 @@ begin
   if AAction = 'cancel' then
   begin
     { Deferred, same reason as every other dialog: the widget is mid-dispatch. }
-    FCloseAgentForm := True;
+    FAgentFormHost.RequestClose;
     Exit;
   end;
   if (FAgentForm = nil) or (FSession = nil) or (FSession.Store = nil) then
@@ -3837,7 +3835,8 @@ begin
       Exit;
     if FSession.Store.DeleteAgent(FAgentFormRow.Name, Err) then
     begin
-      CloseAgentForm;
+      FAgentFormHost.RequestClose;
+      FAgentFormHost.Sync;
       LoadAgents;
       SetState(psReady, 'deleted: ' + FAgentFormRow.Name);
     end
@@ -3871,7 +3870,8 @@ begin
   end;
   if FSession.Store.SaveAgent(Row, Err) then
   begin
-    CloseAgentForm;
+    FAgentFormHost.RequestClose;
+    FAgentFormHost.Sync;
     LoadAgents;
     SetState(psReady, 'saved: ' + Res.Name);
   end
@@ -3936,13 +3936,8 @@ end;
 
 procedure THarnessApp.SyncAgentModal;
 begin
-  if FCloseAgentForm then
-  begin
-    FCloseAgentForm := False;
-    CloseAgentForm;
-    Exit;
-  end;
-  { The MODAL's lifecycle is the host's; the FORM still has its own flag. }
+  { Form first: it stacks over the list, so it must pop first. }
+  FAgentFormHost.Sync;
   FAgentHost.Sync;
 end;
 
