@@ -38,7 +38,17 @@ type
     Ownership: Open takes the widget and OWNS it for as long as it is open - the
     plane's container frees it. Close does not free anything; it pops the plane,
     which is what frees the widget. A caller must therefore not free a widget it
-    has handed to Open. }
+    has handed to Open.
+
+    STACKING, and the one assumption this host makes. A dialog may open over
+    another - an add/edit form over the list it belongs to - so several hosts can
+    be active at once and there is one host per dialog kind. Popping is LIFO:
+    DoClose pops the TOP plane, which is only this host's widget if the dialogs
+    are closed in the reverse order they were opened. That holds for every
+    current caller (a form closes before its list), but it is an assumption, not
+    a guarantee - the alternative needs a top-plane accessor on TTuiApp, which
+    does not exist today. Moving a close out of LIFO order would pop someone
+    else's dialog, so keep open/close paired per dialog kind. }
   TModalHost = class
   private
     FApp: TTuiApp;
@@ -61,6 +71,9 @@ type
     procedure Sync;
     { True while this host has a modal on screen. }
     function Active: Boolean;
+    { True while ANY modal is on screen - this host's or another's. A form
+      stacked over a list is the reason this is not the same question. }
+    function AnyModalActive: Boolean;
     { The open widget, or nil. Typed accessors live on the app; this is the
       untyped door for code that only needs to know something is up. }
     property Widget: TWidget read FWidget;
@@ -82,6 +95,11 @@ end;
 function TModalHost.Active: Boolean;
 begin
   Result := (FWidget <> nil) and FApp.ModalActive;
+end;
+
+function TModalHost.AnyModalActive: Boolean;
+begin
+  Result := FApp.ModalActive;
 end;
 
 procedure TModalHost.Open(const AWidget: TWidget; const ASize: TSize);
