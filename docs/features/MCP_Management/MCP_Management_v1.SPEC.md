@@ -71,7 +71,7 @@ fill status in behind it.
 
 All appended last, and **all must appear in `CommandKindNames` / `EventKindNames`
 in the same commit** — those arrays are indexed in enum order, so a missing name
-mis-maps every later kind (the trap recorded in board #105).
+mis-maps every later kind.
 
 ```pascal
 TSessionCommandKind = (

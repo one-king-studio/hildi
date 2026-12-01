@@ -27,6 +27,7 @@ working in its area, not after.
 | Change a widget, layout, or the event loop | `docs/guidelines/tui-rendering.md` |
 | Consider Windows | `docs/guidelines/windows-portability.md` |
 | Decide whether to build something at all | `docs/guidelines/ponytail.md` |
+| Add a feature to `src/`, or decide where code goes | `docs/design/modularity.md` |
 
 Beyond the guidelines, `docs/` is the source of truth for what exists, what is
 specified, and what was tried and rejected:

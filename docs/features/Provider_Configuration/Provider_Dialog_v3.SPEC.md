@@ -82,7 +82,7 @@ The dialog itself is a `TModal` descendant following `TSkillModal`'s host shape.
 ### Prior Art & Reuse
 
 - **`TSkillModal` + `SyncSkillModal`** (`HildiHarnessApp.pas`) — the host shape to copy verbatim, including the deferred close.
-- **`TMcpModal`** (`HildiMcpModal.pas`) — a `TModal` list dialog landed by the MCP lane; the closest single-purpose precedent. Its `/mcp` command is **not** wired (board #126), so copy the *widget*, not a command arm.
+- **`TMcpModal`** (`HildiMcpModal.pas`) — a `TModal` list dialog landed by the MCP lane; the closest single-purpose precedent. Its `/mcp` command arm is worth reading too, but copy the *widget* rather than the command wiring.
 - **`ProviderByKey`** (`LLMProvider.pas`) — resolves a slug to an adapter, so "usable" is a fact, not a guess.
 - **`SaveProvider` / `ListProviders` / `SetActiveProvider` / `DeleteProvider`** (Stage 2) — the whole store surface already exists and is tested.
 - **`ListModels` + `THTTPModelFetch`** (Stage 4) — model discovery, for the edit form.

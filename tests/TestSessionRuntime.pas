@@ -823,7 +823,7 @@ begin
           The failure message names what DID arrive, because the two causes look
           identical from the assertion alone: an empty sink means the attach never
           completed, while a sink holding other kinds means the push was skipped.
-          Guessing between those two cost an afternoon once (board #127). }
+          Guessing between those two cost an afternoon once. }
         AssertTrue('catalogue pushed',
           WaitCount(Sink, ekSkills, 1, 20000));
 
