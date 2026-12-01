@@ -141,8 +141,11 @@ type
 
     { The agent dialog. Like /provider it needs no driver: agents live in the
       store the app already owns. }
+    { Typed accessor: AgentModalAction reads SelectedName. Lifecycle in
+      FAgentHost. }
     FAgentModal: TAgentModal;
-    FCloseAgentModal: Boolean;
+    FAgentHost: TModalHost;
+
     { The add/edit form, and the row it was opened for. Same shape as the
       provider's: FAgentEditing picks the footer, FAgentFormRow is what a save
       updates and what a remove deletes. }
@@ -346,7 +349,8 @@ type
       const ASecret: string; out AError: TStoreError): Boolean;
     procedure LoadProviders;
     procedure ShowAgentModal;
-    procedure CloseAgentModal;
+    procedure AgentHostClosed;
+    { Handles the agent FORM's deferred close; the modal moved to the host. }
     procedure SyncAgentModal;
     procedure AgentModalAction(const AAction: string);
     procedure LoadAgents;
@@ -896,6 +900,8 @@ begin
   FSkillHost.OnClosed := SkillModalWasClosed;
   FDiffHost := TModalHost.Create(FApp);
   FDiffHost.OnClosed := DiffHostClosed;
+  FAgentHost := TModalHost.Create(FApp);
+  FAgentHost.OnClosed := AgentHostClosed;
   FProviderHost := TModalHost.Create(FApp);
   FProviderHost.OnClosed := ProviderHostClosed;
   FMcpHost := TModalHost.Create(FApp);
@@ -1196,6 +1202,7 @@ begin
     but freeing in dependency order keeps the ownership obvious. }
   FSkillHost.Free;
   FDiffHost.Free;
+  FAgentHost.Free;
   FProviderHost.Free;
   FMcpHost.Free;
   FSessionsHost.Free;
@@ -3872,8 +3879,7 @@ end;
 
 procedure THarnessApp.ShowAgentModal;
 var
-  Wrap: TContainer;
-  R: TRect;
+  Sz: TSize;
 begin
   if (FAgentModal <> nil) and FApp.ModalActive then
   begin
@@ -3885,13 +3891,10 @@ begin
   FAgentModal := TAgentModal.Create(FTheme);
   FAgentModal.OnAction := AgentModalAction;
   FAgentModal.Visible := True;
-  Wrap := TContainer.Create([Fill(1), Auto, Fill(1)], [Fill(1), Auto, Fill(1)]);
-  Wrap.Add(FAgentModal, 1, 1);
-  R := Default(TRect);
-  R.W := FSurface.Width;
-  R.H := FSurface.Height;
-  Wrap.Arrange(R);
-  FApp.PushPlane(TPlane.Create(Wrap, True, True));
+  Sz := Default(TSize);
+  Sz.W := FSurface.Width;
+  Sz.H := FSurface.Height;
+  FAgentHost.Open(FAgentModal, Sz);
   LoadAgents;
   SetState(psReady, 'Agents');
 end;
@@ -3903,8 +3906,8 @@ var
 begin
   if AAction = 'cancel' then
   begin
-    { Deferred: the widget is dispatching, so the pop waits for SyncAgentModal. }
-    FCloseAgentModal := True;
+    { Deferred: the widget is dispatching, so the host pops next frame. }
+    FAgentHost.RequestClose;
     Exit;
   end;
   if (FAgentModal = nil) or (FSession = nil) or (FSession.Store = nil) then
@@ -3937,22 +3940,12 @@ begin
     CloseAgentForm;
     Exit;
   end;
-  if FCloseAgentModal then
-  begin
-    FCloseAgentModal := False;
-    CloseAgentModal;
-    Exit;
-  end;
-  { An unhandled Escape pops the plane in TTuiApp without telling the app; clear
-    the dangling widget so the state does not lie. }
-  if (FAgentModal <> nil) and (not FApp.ModalActive) then
-    FAgentModal := nil;
+  { The MODAL's lifecycle is the host's; the FORM still has its own flag. }
+  FAgentHost.Sync;
 end;
 
-procedure THarnessApp.CloseAgentModal;
+procedure THarnessApp.AgentHostClosed;
 begin
-  if FApp.ModalActive then
-    FApp.PopPlane;
   FAgentModal := nil;
   SetState(psReady, 'Ready');
 end;
