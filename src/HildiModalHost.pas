@@ -162,13 +162,18 @@ begin
     DoClose;
     Exit;
   end;
-  { An unhandled Escape pops the plane inside TTuiApp without telling the app.
-    Drop the dangling reference so the app's own state does not claim a modal is
-    up when none is. NOTE: OnClosed does NOT fire here - the plane is already
-    gone and the app did not initiate this, so restoring state would be guessing
-    on top of an unknown state. }
+  { An unhandled Escape pops the plane inside TTuiApp without telling us. The
+    plane - and the widget with it - is already freed, so the app's typed
+    accessor is a DANGLING POINTER until someone nils it.
+
+    So OnClosed HAS to fire here, and this host got it wrong at first: it nilled
+    only its own FWidget and returned, leaving the app holding a pointer to freed
+    memory that later frames read (`if FMcpModal <> nil then SetBusy(...)`). The
+    app's OnClosed callbacks nil the typed accessor, which is the whole reason
+    they exist. Firing them is not "guessing on top of an unknown state" as an
+    earlier comment claimed - it is the only thing keeping the pointer safe. }
   if not FApp.ModalActive then
-    FWidget := nil;
+    DoClose;
 end;
 
 end.
