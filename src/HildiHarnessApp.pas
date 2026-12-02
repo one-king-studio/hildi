@@ -95,6 +95,9 @@ type
     FPanel: TChatPanel;
     FBusy: Boolean;
     FModal: TApprovalModal;
+    { The approval dialog's lifecycle. It gates execution, so it is the LAST of
+      the nine migrated - every other dialog proved the host first. }
+    FApprovalHost: TModalHost;
     { The /sessions modal (nil when closed) and its wrap. }
     { Typed accessor for the open /sessions dialog; lifecycle in FSessionsHost. }
     FSessionsModal: TSessionsModal;
@@ -191,7 +194,7 @@ type
       operator sees the same dialog on every switch. Replay is not evidence the
       ask is still open. }
     FAnsweredAsks: TStringList;
-    FCloseModal: Boolean;
+
     FAskQueue: array of TTurnEvent;
     FStatusText: string;
     FStatsText: string;
@@ -284,7 +287,7 @@ type
     procedure ShowNextAsk;
     procedure ShowApproval(const E: TTurnEvent);
     procedure OnApprovalChosen(const AChoice: TApprovalChoice);
-    procedure CloseModal;
+    procedure ApprovalHostClosed;
     { The /sessions modal: open it (load the rows), refresh after an action, and
       close it. }
     procedure ShowSessions;
@@ -903,6 +906,8 @@ begin
   FSkillHost.OnClosed := SkillModalWasClosed;
   FDiffHost := TModalHost.Create(FApp);
   FDiffHost.OnClosed := DiffHostClosed;
+  FApprovalHost := TModalHost.Create(FApp);
+  FApprovalHost.OnClosed := ApprovalHostClosed;
   FAgentFormHost := TModalHost.Create(FApp);
   FAgentFormHost.OnClosed := AgentFormHostClosed;
   FProviderFormHost := TModalHost.Create(FApp);
@@ -1212,6 +1217,7 @@ begin
   FAgentHost.Free;
   FProviderFormHost.Free;
   FAgentFormHost.Free;
+  FApprovalHost.Free;
   FProviderHost.Free;
   FMcpHost.Free;
   FSessionsHost.Free;
@@ -2631,19 +2637,15 @@ end;
 
 procedure THarnessApp.ShowApproval(const E: TTurnEvent);
 var
-  Wrap: TContainer;
-  R: TRect;
+  Sz: TSize;
 begin
   FModal := TApprovalModal.Create(E.Ask, FTheme);
   FModal.OnChoose := OnApprovalChosen;
   FPendingAskRef := E.AskRef;
-  Wrap := TContainer.Create([Fill(1), Auto, Fill(1)], [Fill(1), Auto, Fill(1)]);
-  Wrap.Add(FModal, 1, 1);
-  R := Default(TRect);
-  R.W := FSurface.Width;
-  R.H := FSurface.Height;
-  Wrap.Arrange(R);
-  FApp.PushPlane(TPlane.Create(Wrap, True, True));
+  Sz := Default(TSize);
+  Sz.W := FSurface.Width;
+  Sz.H := FSurface.Height;
+  FApprovalHost.Open(FModal, Sz);
   SetState(psApproval, 'Approval needed');
 end;
 
@@ -2659,17 +2661,13 @@ begin
     FAnsweredAsks.Add(FPendingAskRef);
   FAskRefIsChild := False;
   { Defer popping: we are inside the modal's own event handler. }
-  FCloseModal := True;
+  FApprovalHost.RequestClose;
 end;
 
-procedure THarnessApp.CloseModal;
+procedure THarnessApp.ApprovalHostClosed;
 begin
-  if not FCloseModal then
-    Exit;
-  if FApp.ModalActive then
-    FApp.PopPlane;
+  { The host has popped the plane and freed the widget. }
   FModal := nil;
-  FCloseModal := False;
   { The turn resumes once the ask is answered - but a CHILD's ask arrives while
     the parent is NOT in a turn, so `if FBusy` left the parent stuck on
     "approval needed" forever after answering one. The state must always be
@@ -2680,6 +2678,9 @@ begin
     SetState(psReady, 'Spying')
   else
     SetState(psReady, 'Ready');
+  { Safe INSIDE the callback: the host nils its widget before calling us, so
+    opening the next ask pushes a fresh plane rather than stacking on a dead
+    one. }
   ShowNextAsk;
 end;
 
@@ -4624,7 +4625,7 @@ procedure THarnessApp.Tick;
 begin
   { Pop an answered modal (and show the next queued ask) before draining, so a
     fresh ask is never stacked on top of one still being answered. }
-  CloseModal;
+  FApprovalHost.Sync;
   FSessionsHost.Sync;
   FDiffHost.Sync;
   FSkillHost.Sync;
