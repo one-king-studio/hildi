@@ -497,10 +497,24 @@ const
   { The instruction that asks the model to resume a truncated response. It rides
     inside a <continuation> wrapper (HildiWrap.FormatContinuation) so it cannot
     be mistaken for the operator's own prompt, and it exists only in the
-    continuation request: never persisted, never drawn. }
+    continuation request: never persisted, never drawn.
+
+    WRAPPED IN ITS OWN ELEMENT, and named in the guard's closed set, because it
+    is HARNESS SPEECH in a `user` role. It is appended AFTER the <message>
+    wrapping loop (see BuildRequest), so it was previously sent as raw text -
+    indistinguishable from the operator typing "continue". A model reading that
+    reasonably treats it as a new instruction and restarts rather than resuming.
+
+    Two lanes fixed this independently and the merge kept both halves: the
+    wrapper (upstream) and the no-tail rule below (local), which stops the
+    resume carrying dynamic context the model already read one request ago. }
   ContinuationInstruction =
-    'Continue exactly from where you stopped. Do not repeat the previous text. ' +
-    'Finish the answer in the same language and format.';
+    '<continuation>' +
+    'The harness cut your previous response at its output limit. This is NOT ' +
+    'the operator speaking and it is not a new request. Continue exactly from ' +
+    'where you stopped: do not repeat the previous text, and finish the answer ' +
+    'in the same language and format.' +
+    '</continuation>';
   { The paired tool result that answers a call dropped because the response was
     cut off mid-call. }
   TruncatedToolNotice =
@@ -1276,12 +1290,21 @@ end;
 
 function IsPrewrappedUserMessage(const AContent: string): Boolean;
 begin
-  { A skill body carries its own <skill_content> wrapper. Like an ambient
-    message it must get no tail: the body has to stay byte-identical across
-    requests, or the prefix cache is lost and the "never disappears" contract
-    starts costing tokens on every turn. }
+  { A message carrying its own element wrapper must get no <message> wrapper and
+    no TAIL. Two reasons, both about byte-identity:
+
+      ambient / handoff / skill  the body has to stay identical across requests,
+                                 or the prefix cache is lost and the "never
+                                 disappears" contract costs tokens every turn
+      continuation               the resume is MECHANICAL, not a decision point:
+                                 the dynamic context was already delivered with
+                                 the request that got cut off, so repeating it
+                                 spends tokens to tell the model something it
+                                 read one request ago - and makes the resume
+                                 look like a fresh turn from the operator }
   Result := (Pos('<ambient', AContent) = 1) or (Pos('<handoff', AContent) = 1)
-    or (Pos('<skill_content', AContent) = 1);
+    or (Pos('<skill_content', AContent) = 1)
+    or (Pos('<continuation', AContent) = 1);
 end;
 
 function RetryBackoffMs(AAttempt, ABaseMs, AMaxMs: Integer): Integer;

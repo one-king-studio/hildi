@@ -8,7 +8,7 @@ interface
 uses
   Classes, SysUtils, SyncObjs, fpcunit, testregistry, fpjson, jsonparser,
   AsyncScheduler, AsyncConcurrency,
-  LLMClient, HildiAgent, HildiSession,
+  LLMClient, HildiAgent, HildiSession, HildiWrap,
   LLMFakes;
 
 type
@@ -322,6 +322,9 @@ type
     procedure TestQueuedAmbientDrainsAsAmbient;
     procedure TestSendAmbientStartsWithoutUserMessage;
     procedure TestPrewrappedUserMessagesAreNotWrappedAgain;
+    { The continuation rides a user role but is harness speech; it must name
+      itself so a model does not read it as a fresh request. }
+    procedure TestTheContinuationInstructionNamesItsAuthor;
     { A board notice is transient: it must not become a conversation row. }
     procedure TestABoardNoticeIsNotPersisted;
     { The stable prompt reaches the system message, request-only. Without it the
@@ -1728,6 +1731,25 @@ begin
   AssertFalse('a plain turn', IsPrewrappedUserMessage('fix the modal'));
   AssertFalse('a mid-text mention',
     IsPrewrappedUserMessage('see the <handoff> docs'));
+end;
+
+procedure TAgentLoopTest.TestTheContinuationInstructionNamesItsAuthor;
+{ The continuation rides a `user` role but is HARNESS SPEECH. It is appended
+  AFTER the <message> wrapping loop, so it was previously sent as raw text -
+  indistinguishable from the operator typing "continue", which a model
+  reasonably treats as a new request and restarts instead of resuming. }
+begin
+  AssertTrue('carries its own element',
+    Pos('<continuation>', ContinuationInstruction) = 1);
+  AssertTrue('and closes it',
+    Pos('</continuation>', ContinuationInstruction) > 0);
+  AssertTrue('says it is not the operator',
+    Pos('NOT', ContinuationInstruction) > 0);
+  AssertTrue('and asks to continue rather than restart',
+    Pos('Continue exactly', ContinuationInstruction) > 0);
+  { The guard must name the element, or a model has no rule for it. }
+  AssertTrue('the guard names <continuation>',
+    Pos('<continuation>', UserGuard) > 0);
 end;
 
 procedure TAgentLoopTest.TestSupersededMessageIsByteIdenticalAcrossRequests;
