@@ -168,7 +168,7 @@ FUZZY_SRCS := $(wildcard $(SRC)/fuzzy/*.pas)
 FILEIGNORE_SRCS := $(wildcard $(SRC)/fileignore/*.pas)
 TEST_SRCS := $(wildcard $(TESTS)/*.pas)
 
-.PHONY: library-demo all test test-leak watch check release clean help libsqlite libmbedtls deps store-demo agent-cli release-agent-cli release-tui release-agent tui-agent-release tui-demo widgets-demo layout-demo headless-agent tui-agent bench perf agents agent-% mcp-smoke mcp-probe smoke smoke-list async-standalone async-bench async-freeze async-examples probe heap-report
+.PHONY: library-demo all test test-leak watch check release clean help libsqlite libmbedtls deps store-demo agent-cli release-agent-cli release-tui release-agent tui-agent-release tui-demo widgets-demo layout-demo headless-agent tui-agent bench perf agents agent-% mcp-smoke mcp-probe boundary-ratchet boundary-report smoke smoke-list async-standalone async-bench async-freeze async-examples probe heap-report
 
 # Fetch and verify every vendored dependency. The README tells a new contributor
 # to run this first, and it used to be a silent no-op: there was no `deps` rule,
@@ -405,6 +405,16 @@ async-standalone: $(ASYNC_SRCS)
 
 # The same gate for the shell library: compile and run a program that uses ONLY
 # src/shell, with no harness unit on the path.
+# The TUI/domain boundary ratchet: fails when HildiHarnessApp reaches further
+# into the store than it does today. A ratchet, not an assertion - "zero store
+# calls" would fail immediately and get disabled, which is worse than no gate.
+# Lower the ceilings as services absorb the calls (docs/design/modularity.md).
+boundary-ratchet:
+	@scripts/boundary-ratchet.sh
+
+boundary-report:
+	@scripts/boundary-ratchet.sh --report
+
 shell-standalone: $(SHELL_SRCS)
 	@mkdir -p $(DEBUG_BIN) $(BUILD)/units/shell
 	$(FPC) $(FPCARGS) $(DEBUG) -Fu$(SRC)/shell -FU$(BUILD)/units/shell -FE$(DEBUG_BIN) -o$(DEBUG_BIN)/shell-standalone $(EXAMPLES)/shell_standalone.pas
@@ -577,7 +587,8 @@ $(DEBUG_BIN)/hildi-agent-probe: $(EXAMPLES)/headless_agent.pas $(LIB_SRCS) $(TUI
 # handed a stale binary because the gate had not rebuilt it.
 check: $(DEBUG_BIN)/hildi test-parallel test-leak-parallel shell-standalone \
 	markdown-standalone tui-standalone tui-widgets-standalone \
-	tui-widgets-markdown-standalone llm-standalone changes-standalone
+	tui-widgets-markdown-standalone llm-standalone changes-standalone \
+	boundary-ratchet
 
 # The same functional suite, one process per suite, in parallel. Measured on a
 # 10-core machine: ~169 s and 36 spurious failures as one process, ~22 s and 0
