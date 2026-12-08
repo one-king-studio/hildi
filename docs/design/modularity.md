@@ -191,7 +191,70 @@ is described in prose is not.
 
 ---
 
-## 7. Execution plan
+## 7. The correction: what this document got wrong
+
+The first version of this critique said `HildiHarnessApp` hosts "nine domain
+controllers" and the plan was to extract them. **That was wrong**, and the
+measurement that disproved it is worth keeping so nobody re-derives it.
+
+The operator's note did the work: *"Spy is a function of the TUI."*
+
+### What the measurement showed
+
+| | Count |
+| --- | --- |
+| App → `FPanel` calls | **146** |
+| App → `FApp` calls | 51 |
+| App → `FDriver` calls | 24 |
+| App → `Store` calls | **38** (26 distinct methods) |
+
+And the dialog units make **zero** store calls — `HildiProviderDialog`,
+`HildiAgentDialog`, `HildiSessionsModal` and `HildiHistoryModal` each count 0.
+
+So the app does two jobs and only one is a problem:
+
+- **TUI** (146 panel calls): panel, stream, compose, palette, paging, layout,
+  keyboard routing, **spy**. Large — but a TUI is legitimately large.
+- **Domain** (38 store calls across five areas): the actual leak.
+
+### Three specific errors
+
+**1. Spy was miscounted as a domain.** It has no store calls and no domain
+rules: `FSpy`, `FSpyId`, cancel arming, `RenderSpyHistory` feeding the panel.
+It is display state and it belongs in the app. Counting its 13 fields and
+inferring a domain from their number was a mistake — **size is not a domain**.
+
+**2. "God object" was the wrong diagnosis.** The file is large because it is a
+TUI, not because responsibilities are tangled. What is actually wrong is
+narrower and more precise: **a presentation file names domain types**
+(`TProviderRow`, `TAgentRow`, `TStoreError`, `TSessionViewRow`) and calls 26
+distinct store methods directly.
+
+That is a **boundary** problem, not a size problem — and a boundary is fixed by
+a gate, not by relocating files.
+
+**3. The order was wrong.** The original plan put gates (Step 4) *after* the
+extraction (Step 2). A gate is only useful before code moves, never after: once
+the code has moved, the thing it would have prevented has already happened.
+
+### What changed as a result
+
+- #40 was rewritten from "extract nine controllers" to "move store access behind
+  five small services" — a much smaller, narrower job.
+- #42 moved from fourth to **first**, and grew a *ratchet* rather than a
+  hard assertion.
+- #41 was re-framed from "one directory per feature" to the measured
+  **app/ vs domain/** split.
+- Spy was removed from the extraction targets entirely.
+
+### The lesson, which is the same one as §6
+
+This document was measured, and it was still wrong — because the *first*
+measurement counted the wrong thing (files and fields per prefix) instead of
+asking what the code actually does (panel calls vs store calls). A number is not
+evidence until it measures the right quantity.
+
+## 8. Execution plan
 
 Ordered by leverage — relief per unit of risk. Each step ends with `make check`
 green and, where it applies, a new isolation gate.
@@ -220,61 +283,68 @@ is measurably smaller; every existing dialog test still passes unchanged.
 
 **Risk:** low. No feature logic moves.
 
-### Step 2 — Domain controllers out of the app
+### Step 2 — Isolation gates first, then the boundary
 
-**Goal:** `HildiHarnessApp` becomes composer + stream + status + routing.
+> **This step reverses the original order, after a measurement.** The plan
+> previously said "extract nine domain controllers". That was wrong, and §7
+> records why. Read §7 before starting.
 
-Extract, one per commit, in this order (simplest first):
+**Goal:** enforce the TUI/domain boundary, then move the domain access behind it.
 
-1. History / diff (read-only viewers)
-2. Skills
-3. Sessions
-4. Provider
-5. Agent
-6. MCP
+**2a — the gates.** Add in the existing pattern:
 
-Each controller takes its `Show*` / `Sync*` / close-callback and the event arms
-for its own `te*` kinds. The app holds an interface and routes to it.
-
-**Done when:** each controller has its own unit and its own focused test file;
-the app's `uses` clause shrinks accordingly.
-
-**Risk:** medium. Event routes move; the existing app tests are the safety net.
-
-### Step 3 — Directories matching the prefixes that already exist
-
-The seams are already in the filenames; they are flat on disk.
-
-| Prefix | Units | Target |
-| --- | --- | --- |
-| `HildiShell*` | 11 | `src/shell/` (partly there) |
-| `HildiHarness*` | 10 | `src/harness/` |
-| `HildiSession*` | 6 | `src/session/` |
-| `HildiAgent*` | 5 | `src/agent/` |
-| `HildiCommand*` | 4 | `src/command/` |
-| `Board`, `Tasks`, `Provider`, `Changes`, `Approval`, `Subagent`, `Skills`, `Chat` | 2–3 each | `src/<domain>/` |
-
-**This is a `git mv` plus `uses` path work — no logic changes.** Do it *after*
-Steps 1–2, so the moves do not collide with logic diffs.
-
-**Risk:** low mechanically, high for merge conflicts. Coordinate with other lanes
-before starting — a move touches every `uses` clause and will conflict with
-in-flight work. This is the most conflict-prone step in the plan and the least
-urgent: it buys organisation, not capacity.
-
-### Step 4 — Isolation gates for the domain modules
-
-Add standalone binaries and `make check` targets in the same pattern as the
-existing eight:
-
-- `store-standalone` — `src/HildiStore.pas` needs only sqlite + session types
+- `store-standalone` — `HildiStore.pas` with only sqlite + session types
 - `agent-standalone` — `HildiAgent` must never reach the TUI
-- `session-standalone` — the protocol and runtime without the app
+- `session-standalone` — protocol + runtime without the app
+- **a TUI/domain ratchet** — a grep-based `make check` target asserting that
+  `HildiHarnessApp` does not *grow* its count of direct store calls and domain
+  row-type references. Land it at today's count (38 store calls, 26 distinct
+  methods) and only ever lower it.
 
-**Done when:** `make check` fails if a domain module imports the app.
+**2b — the services.** Five small units that own their store access:
 
-**Risk:** low — it only adds checks — but it will likely *fail first*, revealing
-existing violations. That is the point.
+| Service | Store methods absorbed |
+| --- | --- |
+| `HildiProviderService` | Save/List/Delete/Load/SetActive/Secret/Accessors |
+| `HildiAgentService` | Save/List/Delete/Load |
+| `HildiSessionService` | ListRows/Detach/Pin/Label/Archive/Lineage/Title/Create |
+| `HildiHistoryService` | QueryMessagesBefore/QueryActiveMessagesTail/RedoFloor/LatestCheckpoint |
+| Skills / MCP | none — no store access, no service |
+
+Dialogs, modals and the `TModalHost` lifecycle **do not move**. They are already
+pure views: `HildiProviderDialog`, `HildiAgentDialog`, `HildiSessionsModal` and
+`HildiHistoryModal` each make **zero** store calls.
+
+**Done when:** the ratchet is green and has been lowered, and each service is
+testable against a store with no app, no panel, no TUI.
+
+**Risk:** medium. Low line-count payoff — this relocates rather than
+deduplicates. The win is the boundary.
+
+**Do not** write the ratchet as "zero store calls" on day one. It would fail
+immediately and be disabled, which is worse than no gate.
+
+### Step 3 — `src/app/` and `src/domain/`
+
+**After Step 2.** The measurement showed the split that matters is not one
+directory per feature, it is **TUI vs domain** — 146 panel calls against 38
+store calls.
+
+| Group | Contents | Target |
+| --- | --- | --- |
+| Application / TUI | `HildiHarness*`, `Hildi*Modal`, `Hildi*Form`, `Hildi*Dialog`, `HildiChat*`, `HildiCompose`, `HildiDashboard*` | `src/app/` |
+| Domain | `HildiStore`, `HildiSession*`, `HildiAgent`, `HildiSkills*`, `HildiMCP*`, `HildiBoard*`, `HildiTasks*`, `HildiProvider*` | `src/domain/` |
+| Already split | `shell/`, `llm/`, `markdown/`, `async/`, `changes/`, `tui/`, `fileignore/` | unchanged |
+
+**This is a `git mv` plus `uses` path work — no logic changes.** Doing it before
+Step 2 would give a boundary-shaped tree with nothing enforcing it.
+
+**Risk:** low mechanically, high for merge conflicts. Coordinate first.
+
+### Step 4 — (absorbed into Step 2)
+
+The original Step 4 was "isolation gates for the domain modules"; it is now 2a,
+because a gate is only useful before the code moves, not after.
 
 ### Step 5 — Split `HildiStore` by table group
 
