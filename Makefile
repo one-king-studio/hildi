@@ -169,7 +169,7 @@ FUZZY_SRCS := $(wildcard $(SRC)/fuzzy/*.pas)
 FILEIGNORE_SRCS := $(wildcard $(SRC)/fileignore/*.pas)
 TEST_SRCS := $(wildcard $(TESTS)/*.pas)
 
-.PHONY: library-demo all test test-leak watch check release clean help libsqlite libmbedtls deps store-demo agent-cli release-agent-cli release-tui release-agent tui-agent-release tui-demo widgets-demo layout-demo headless-agent tui-agent bench perf agents agent-% mcp-smoke mcp-probe boundary-ratchet boundary-report store-standalone smoke smoke-list async-standalone async-bench async-freeze async-examples probe heap-report
+.PHONY: library-demo all test test-leak watch check release clean help libsqlite libmbedtls deps store-demo agent-cli release-agent-cli release-tui release-agent tui-agent-release tui-demo widgets-demo layout-demo headless-agent tui-agent bench perf agents agent-% mcp-smoke mcp-probe boundary-ratchet boundary-report store-standalone agent-standalone smoke smoke-list async-standalone async-bench async-freeze async-examples probe heap-report
 
 # Fetch and verify every vendored dependency. The README tells a new contributor
 # to run this first, and it used to be a silent no-op: there was no `deps` rule,
@@ -424,6 +424,15 @@ boundary-ratchet:
 store-standalone: libsqlite $(STORE_STANDALONE_BIN)
 	$(STORE_STANDALONE_BIN)
 
+# The agent loop may not reach the TUI. Compiling the unit with ONLY src root,
+# src/llm and src/async on the path is the assertion: no src/tui/* is present, so
+# a TUI dependency fails to resolve here. Cheap (it compiles a unit, not a
+# program) and precise for the claim it makes.
+agent-standalone:
+	@mkdir -p $(BUILD)/units/agent
+	$(FPC) $(FPCARGS) $(DEBUG) -Fu$(SRC) -Fu$(SRC)/llm -Fu$(SRC)/async \
+	  -FU$(BUILD)/units/agent $(SRC)/HildiAgent.pas
+
 $(STORE_STANDALONE_BIN): $(EXAMPLES)/store_demo.pas src/HildiStore.pas $(SQLITE_AR) $(MBEDTLS_STAMP) $(TLS_SHIM_OBJ) $(CACERT_OBJ)
 	@mkdir -p $(DEBUG_BIN) $(BUILD)/units/store
 	$(FPC) $(FPCARGS) $(DEBUG) $(SQLITE_LDFLAGS) $(TLS_LDFLAGS) $(SYS_LDFLAGS) \
@@ -606,7 +615,7 @@ $(DEBUG_BIN)/hildi-agent-probe: $(EXAMPLES)/headless_agent.pas $(LIB_SRCS) $(TUI
 check: $(DEBUG_BIN)/hildi test-parallel test-leak-parallel shell-standalone \
 	markdown-standalone tui-standalone tui-widgets-standalone \
 	tui-widgets-markdown-standalone llm-standalone changes-standalone \
-	store-standalone boundary-ratchet
+	store-standalone agent-standalone boundary-ratchet
 
 # The same functional suite, one process per suite, in parallel. Measured on a
 # 10-core machine: ~169 s and 36 spurious failures as one process, ~22 s and 0
