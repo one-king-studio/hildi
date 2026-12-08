@@ -164,11 +164,12 @@ MARKDOWN_SRCS := $(wildcard $(SRC)/markdown/*.pas)
 # layer, with no dependency on the harness. LIB_SRCS does not recurse, so every
 # compile line needs -Fu$(SRC)/llm and every target that links it needs LLM_SRCS.
 LLM_SRCS := $(wildcard $(SRC)/llm/*.pas)
+STORE_STANDALONE_BIN := $(DEBUG_BIN)/store-standalone
 FUZZY_SRCS := $(wildcard $(SRC)/fuzzy/*.pas)
 FILEIGNORE_SRCS := $(wildcard $(SRC)/fileignore/*.pas)
 TEST_SRCS := $(wildcard $(TESTS)/*.pas)
 
-.PHONY: library-demo all test test-leak watch check release clean help libsqlite libmbedtls deps store-demo agent-cli release-agent-cli release-tui release-agent tui-agent-release tui-demo widgets-demo layout-demo headless-agent tui-agent bench perf agents agent-% mcp-smoke mcp-probe boundary-ratchet boundary-report smoke smoke-list async-standalone async-bench async-freeze async-examples probe heap-report
+.PHONY: library-demo all test test-leak watch check release clean help libsqlite libmbedtls deps store-demo agent-cli release-agent-cli release-tui release-agent tui-agent-release tui-demo widgets-demo layout-demo headless-agent tui-agent bench perf agents agent-% mcp-smoke mcp-probe boundary-ratchet boundary-report store-standalone smoke smoke-list async-standalone async-bench async-freeze async-examples probe heap-report
 
 # Fetch and verify every vendored dependency. The README tells a new contributor
 # to run this first, and it used to be a silent no-op: there was no `deps` rule,
@@ -412,6 +413,23 @@ async-standalone: $(ASYNC_SRCS)
 boundary-ratchet:
 	@scripts/boundary-ratchet.sh
 
+# Library isolation for the store: build the store demo with ONLY the units the
+# store itself may depend on on the search path. HildiStore's uses clause is
+# Classes/SysUtils/SyncObjs/HildiSQLITE/HildiApproval/LLMClient/HildiSession/
+# HildiMCPConfig - no TUI, no harness, no agent. If it ever reaches for one, the
+# build fails HERE rather than being noticed months later.
+#
+# Deliberately NOT using $(LIB_SRCS): that path list contains everything, which
+# is exactly what a standalone gate must not do.
+store-standalone: libsqlite $(STORE_STANDALONE_BIN)
+	$(STORE_STANDALONE_BIN)
+
+$(STORE_STANDALONE_BIN): $(EXAMPLES)/store_demo.pas src/HildiStore.pas $(SQLITE_AR) $(MBEDTLS_STAMP) $(TLS_SHIM_OBJ) $(CACERT_OBJ)
+	@mkdir -p $(DEBUG_BIN) $(BUILD)/units/store
+	$(FPC) $(FPCARGS) $(DEBUG) $(SQLITE_LDFLAGS) $(TLS_LDFLAGS) $(SYS_LDFLAGS) \
+	  -Fu$(SRC) -Fu$(SRC)/llm -Fu$(SRC)/async -FU$(BUILD)/units/store \
+	  -FE$(DEBUG_BIN) -o$@ $(EXAMPLES)/store_demo.pas
+
 boundary-report:
 	@scripts/boundary-ratchet.sh --report
 
@@ -588,7 +606,7 @@ $(DEBUG_BIN)/hildi-agent-probe: $(EXAMPLES)/headless_agent.pas $(LIB_SRCS) $(TUI
 check: $(DEBUG_BIN)/hildi test-parallel test-leak-parallel shell-standalone \
 	markdown-standalone tui-standalone tui-widgets-standalone \
 	tui-widgets-markdown-standalone llm-standalone changes-standalone \
-	boundary-ratchet
+	store-standalone boundary-ratchet
 
 # The same functional suite, one process per suite, in parallel. Measured on a
 # 10-core machine: ~169 s and 36 spurious failures as one process, ~22 s and 0
