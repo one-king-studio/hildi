@@ -35,6 +35,7 @@ uses
   HildiProviderService,
   HildiAgentService,
   HildiSessionService,
+  HildiHistoryService,
   HildiSkillModal,
   HildiMcpModal,
   TUIWidgetsActions,
@@ -1301,7 +1302,7 @@ var
   Turns: TTurnRecordArray;
   Floor: Int64;
   I: Integer;
-  StoreErr: TStoreError;
+  SvcErr: string;
 begin
   { The same question the dialog asks, answered the same way: an undone turn above
     the redo floor. Kept in one place so the palette and the list cannot disagree
@@ -1310,7 +1311,7 @@ begin
   if (FSession = nil) or (FSession.Store = nil) then
     Exit;
   Floor := 0;
-  if not FSession.Store.RedoFloor(FSession.SessionId, Floor, StoreErr) then
+  if not THistoryService.RedoFloor(FSession.Store, FSession.SessionId, Floor, SvcErr) then
     Exit;
   Turns := FSession.Turns;
   for I := 0 to High(Turns) do
@@ -1639,12 +1640,12 @@ end;
 function THarnessApp.PageNumber: Integer;
 var
   Snaps: TCheckpointArray;
-  Err: TStoreError;
+  SvcErr: string;
 begin
   { A checkpoint starts a new page; the session begins on page 1. }
   Result := 1;
   if (FSession.Store <> nil) and
-    FSession.Store.ListCheckpoints(FSession.SessionId, Snaps, Err) then
+    THistoryService.Checkpoints(FSession.Store, FSession.SessionId, Snaps, SvcErr) then
     Result := Length(Snaps) + 1;
 end;
 
@@ -1815,7 +1816,7 @@ var
   Turns: TTurnRecordArray;
   Checkpoint: TCheckpointRecord;
   Archived: TMessageRecordArray;
-  StoreErr: TStoreError;
+  SvcErr: string;
   I, Head, CurrentTurn: Integer;
   Rec: TMessageRecord;
   ToolBlocks: array of TChatItem;
@@ -1865,13 +1866,13 @@ begin
   Checkpoint := Default(TCheckpointRecord);
   FCheckpointBlock := nil;
   if (FSession.Store <> nil) and
-    FSession.Store.LatestCheckpoint(FSession.SessionId, Checkpoint, StoreErr) then
+    THistoryService.LatestCheckpoint(FSession.Store, FSession.SessionId, Checkpoint, SvcErr) then
   begin
     if FOlderPages > 0 then
     begin
       Archived := nil;
-      if FSession.Store.QueryMessagesBefore(FSession.SessionId, Checkpoint.Seq,
-        FOlderPages * 20, Archived, StoreErr) then
+      if THistoryService.Before(FSession.Store, FSession.SessionId, Checkpoint.Seq,
+        FOlderPages * 20, Archived, SvcErr) then
         for I := 0 to High(Archived) do
           FPanel.Stream.Add(ckAssistant, '', Archived[I].Content);
     end;
@@ -4078,7 +4079,7 @@ var
   Err: string;
   I, N: Integer;
   Floor: Int64;
-  StoreErr: TStoreError;
+  SvcErr: string;
   R: THistoryRow;
 begin
   if (FHistoryModal = nil) or (FSession = nil) or (FSession.Store = nil) then
@@ -4089,7 +4090,7 @@ begin
     than in the widget keeps the dialog free of the store entirely, and keeps the
     one rule that matters in one place: an abandoned turn is not redoable. }
   Floor := 0;
-  FSession.Store.RedoFloor(FSession.SessionId, Floor, StoreErr);
+  THistoryService.RedoFloor(FSession.Store, FSession.SessionId, Floor, SvcErr);
 
   Resolved := nil;
   N := 0;
@@ -5059,7 +5060,7 @@ end;
 procedure THarnessApp.RenderSpyHistory(const ASessionId: string);
 var
   History: TMessageRecordArray;
-  StoreErr: TStoreError;
+  SvcErr: string;
   I: Integer;
   Rec: TMessageRecord;
 begin
@@ -5067,8 +5068,8 @@ begin
     checkpoints in v1). The live stream is appended by DrainSpy. }
   History := nil;
   if (FSession <> nil) and (FSession.Store <> nil) then
-    FSession.Store.QueryActiveMessagesTail(ASessionId, StartupTailCount,
-      History, StoreErr);
+    THistoryService.Tail(FSession.Store, ASessionId, StartupTailCount,
+      History, SvcErr);
   for I := 0 to High(History) do
   begin
     Rec := History[I];
