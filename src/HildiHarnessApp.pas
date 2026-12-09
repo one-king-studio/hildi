@@ -33,6 +33,7 @@ uses
   HildiHistoryModal,
   HildiModalHost,
   HildiProviderService,
+  HildiAgentService,
   HildiSkillModal,
   HildiMcpModal,
   TUIWidgetsActions,
@@ -3754,18 +3755,18 @@ procedure THarnessApp.LoadAgents;
 var
   Rows: TAgentRowArray;
   Items: TAgentListItemArray;
-  Err: TStoreError;
+  SvcErr: string;
 begin
   if (FSession = nil) or (FSession.Store = nil) then
   begin
     SetState(psReady, 'no store; agents unavailable');
     Exit;
   end;
-  if not FSession.Store.ListAgents(Rows, Err) then
+  if not TAgentService.List(FSession.Store, Rows, SvcErr) then
   begin
     { A store failure is NOT an empty list - saying "none configured" when the
       query failed is a lie the operator cannot see through. }
-    AppendError('agents: ' + Err.Message);
+    AppendError('agents: ' + SvcErr);
     Exit;
   end;
   AgentProviderStore := FSession.Store;
@@ -3818,7 +3819,7 @@ end;
 
 procedure THarnessApp.AgentFormAction(const AAction: string);
 var
-  Err: TStoreError;
+  SvcErr: string;
   Res: TAgentFormResult;
   Row: TAgentRow;
 begin
@@ -3834,7 +3835,7 @@ begin
   begin
     if FAgentFormRow.Name = '' then
       Exit;
-    if FSession.Store.DeleteAgent(FAgentFormRow.Name, Err) then
+    if TAgentService.Remove(FSession.Store, FAgentFormRow.Name, SvcErr) then
     begin
       FAgentFormHost.RequestClose;
       FAgentFormHost.Sync;
@@ -3842,7 +3843,7 @@ begin
       SetState(psReady, 'deleted: ' + FAgentFormRow.Name);
     end
     else
-      AppendError('delete: ' + Err.Message);
+      AppendError('delete: ' + SvcErr);
     Exit;
   end;
   if (AAction <> 'add') and (AAction <> 'save') then
@@ -3869,7 +3870,7 @@ begin
     Row.Active := FAgentFormRow.Active;
     Row.Stop := FAgentFormRow.Stop;
   end;
-  if FSession.Store.SaveAgent(Row, Err) then
+  if TAgentService.Save(FSession.Store, Row, SvcErr) then
   begin
     FAgentFormHost.RequestClose;
     FAgentFormHost.Sync;
@@ -3877,7 +3878,7 @@ begin
     SetState(psReady, 'saved: ' + Res.Name);
   end
   else
-    AppendError('save: ' + Err.Message);
+    AppendError('save: ' + SvcErr);
 end;
 
 procedure THarnessApp.ShowAgentModal;
@@ -3904,7 +3905,7 @@ end;
 
 procedure THarnessApp.AgentModalAction(const AAction: string);
 var
-  Err: TStoreError;
+  SvcErr: string;
   EditRow: TAgentRow;
 begin
   if AAction = 'cancel' then
@@ -3926,9 +3927,10 @@ begin
       what is STORED or two edits in a row can resurrect the older values. }
     if FAgentModal.SelectedName = '' then
       Exit;
-    if not FSession.Store.LoadAgent(FAgentModal.SelectedName, EditRow, Err) then
+    if not TAgentService.Load(
+      FSession.Store, FAgentModal.SelectedName, EditRow, SvcErr) then
     begin
-      AppendError('load: ' + Err.Message);
+      AppendError('load: ' + SvcErr);
       Exit;
     end;
     ShowAgentForm(EditRow, True);
