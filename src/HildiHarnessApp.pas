@@ -32,6 +32,7 @@ uses
   TUIWidgetsDiffviewer,
   HildiHistoryModal,
   HildiModalHost,
+  HildiProviderService,
   HildiSkillModal,
   HildiMcpModal,
   TUIWidgetsActions,
@@ -3439,18 +3440,20 @@ procedure THarnessApp.LoadProviders;
 var
   Rows: TProviderRowArray;
   Items: TProviderListItemArray;
-  Err: TStoreError;
+  { The service reports a message, not a TStoreError: the TUI stops naming the
+    store's error type. }
+  SvcErr: string;
 begin
   if (FSession = nil) or (FSession.Store = nil) then
   begin
     SetState(psReady, 'no store; providers unavailable');
     Exit;
   end;
-  if not FSession.Store.ListProviders(Rows, Err) then
+  if not TProviderService.List(FSession.Store, Rows, SvcErr) then
   begin
     { A store failure is NOT an empty list. Saying "none configured" when the
       query failed would be a lie the operator cannot see through. }
-    AppendError('providers: ' + Err.Message);
+    AppendError('providers: ' + SvcErr);
     Exit;
   end;
   { The resolver is ProviderByKey from the provider library, so "usable" is a
@@ -3463,8 +3466,7 @@ end;
 procedure THarnessApp.ShowProviderModal;
 var
   Sz: TSize;
-  Existing: TProviderRowArray;
-  Probe: TStoreError;
+  SvcErr: string;
 begin
   { Already open: refresh in place rather than close-and-reopen under the
     operator's cursor. }
@@ -3479,7 +3481,7 @@ begin
     form. An empty list with a 'ctrl+a add' footer is a dead end that asks the
     operator to work out the next step; the form IS the next step. }
   if (FSession <> nil) and (FSession.Store <> nil) then
-    if FSession.Store.ListProviders(Existing, Probe) and (Length(Existing) = 0) then
+    if TProviderService.Any(FSession.Store, SvcErr) = False then
     begin
       ShowProviderForm(Default(TProviderRow), False);
       Exit;
@@ -3497,8 +3499,7 @@ end;
 
 procedure THarnessApp.ProviderModalAction(const AAction: string);
 var
-  Err: TStoreError;
-  Err2: TStoreError;
+  SvcErr: string;
   Name: string;
   EditRow: TProviderRow;
 begin
@@ -3523,9 +3524,9 @@ begin
     { Load the row fresh rather than trusting a copy: the list was built from a
       query, and editing must start from what is STORED, not from what was
       rendered some frames ago. }
-    if not FSession.Store.LoadProvider(Name, EditRow, Err) then
+    if not TProviderService.Load(FSession.Store, Name, EditRow, SvcErr) then
     begin
-      AppendError('load ' + Name + ': ' + Err.Message);
+      AppendError('load ' + Name + ': ' + SvcErr);
       Exit;
     end;
     ShowProviderForm(EditRow, True);
@@ -3540,7 +3541,7 @@ begin
     Exit;
   { Deleting the ACTIVE provider is allowed and leaves no active row; resolution
     then falls through to the environment. That is a real state, not an error. }
-  if FSession.Store.DeleteProvider(Name, Err) then
+  if TProviderService.Remove(FSession.Store, Name, SvcErr) then
   begin
     FProviderFormHost.RequestClose;
     FProviderFormHost.Sync;
@@ -3548,7 +3549,7 @@ begin
     SetState(psReady, 'deleted: ' + Name);
   end
   else
-    AppendError('delete ' + Name + ': ' + Err.Message);
+    AppendError('delete ' + Name + ': ' + SvcErr);
 end;
 
 { Probe a provider's credentials. The MODELS endpoint is the cheapest call that
@@ -3626,7 +3627,7 @@ end;
 
 procedure THarnessApp.ProviderFormAction(const AAction: string);
 var
-  Err: TStoreError;
+  SvcErr: string;
   Err2: TStoreError;
   Res: TProviderFormResult;
   Row: TProviderRow;
@@ -3645,7 +3646,7 @@ begin
   begin
     if FProviderFormRow.Name = '' then
       Exit;
-    if FSession.Store.DeleteProvider(FProviderFormRow.Name, Err) then
+    if TProviderService.Remove(FSession.Store, FProviderFormRow.Name, SvcErr) then
     begin
       FProviderFormHost.RequestClose;
       FProviderFormHost.Sync;
@@ -3653,7 +3654,7 @@ begin
       SetState(psReady, 'deleted: ' + FProviderFormRow.Name);
     end
     else
-      AppendError('delete: ' + Err.Message);
+      AppendError('delete: ' + SvcErr);
     Exit;
   end;
   if (AAction <> 'add') and (AAction <> 'save') then
@@ -3667,9 +3668,9 @@ begin
   Row.Model := Res.Model;
   { A provider is a CONNECTION: name, slug, endpoint, model. It has no sampling
     parameters - those belong to an agent - so there is nothing else to carry. }
-  if not FSession.Store.SaveProvider(Row, Err) then
+  if not TProviderService.Save(FSession.Store, Row, SvcErr) then
   begin
-    AppendError('save: ' + Err.Message);
+    AppendError('save: ' + SvcErr);
     Exit;
   end;
   { THE FIRST PROVIDER BECOMES ACTIVE. Setting `active` is not a "switch" - it
@@ -3683,13 +3684,11 @@ begin
   if not FProviderEditing then
   begin
     HadActive := False;
-    if not FSession.Store.ActiveProvider(ExistingActive, Err) then
-      HadActive := False
-    else
-      HadActive := True;
+    HadActive := TProviderService.Active(
+      FSession.Store, ExistingActive, SvcErr);
     if (not HadActive) then
-      if not FSession.Store.SetActiveProvider(Res.Name, Err) then
-        AppendError('activate: ' + Err.Message);
+      if not TProviderService.SetActive(FSession.Store, Res.Name, SvcErr) then
+        AppendError('activate: ' + SvcErr);
   end;
   { THE KEY IS NOT A ROW FIELD. It goes to the secret store, keyed by name, and
     only when the operator actually typed one - so editing a model does not force
@@ -3698,9 +3697,9 @@ begin
     stored key, which is a legitimate state - the environment may supply one. }
   if Res.SecretClear then
   begin
-    if not FSession.Store.ClearProviderSecret(Res.Name, Err) then
+    if not TProviderService.ClearSecret(FSession.Store, Res.Name, SvcErr) then
     begin
-      AppendError('clear key: ' + Err.Message);
+      AppendError('clear key: ' + SvcErr);
       Exit;
     end;
   end
@@ -3716,9 +3715,10 @@ begin
       FProviderForm.SetError('connection failed: ' + Err2.Message);
       Exit;
     end;
-    if not FSession.Store.SetProviderSecret(Res.Name, Res.Secret, Err) then
+    if not TProviderService.SetSecret(
+      FSession.Store, Res.Name, Res.Secret, SvcErr) then
     begin
-      AppendError('save key: ' + Err.Message);
+      AppendError('save key: ' + SvcErr);
       Exit;
     end;
   end;
@@ -3740,14 +3740,14 @@ var
 function AgentHasProvider(const AName: string): Boolean;
 var
   Row: TProviderRow;
-  Err: TStoreError;
+  SvcErr: string;
 begin
   { No provider named is FINE: the agent inherits the active one. }
   if AName = '' then
     Exit(True);
   if AgentProviderStore = nil then
     Exit(False);
-  Result := AgentProviderStore.LoadProvider(AName, Row, Err);
+  Result := TProviderService.Load(AgentProviderStore, AName, Row, SvcErr);
 end;
 
 procedure THarnessApp.LoadAgents;
@@ -3779,7 +3779,7 @@ var
   Sz: TSize;
   Rows: TProviderRowArray;
   Names: TStringArray;
-  Err: TStoreError;
+  SvcErr: string;
   I: Integer;
 begin
   FAgentFormRow := ARow;
@@ -3789,7 +3789,7 @@ begin
     is cheaper than showing the breakage afterwards. }
   Names := nil;
   if (FSession <> nil) and (FSession.Store <> nil) then
-    if FSession.Store.ListProviders(Rows, Err) then
+    if TProviderService.List(FSession.Store, Rows, SvcErr) then
       for I := 0 to High(Rows) do
       begin
         SetLength(Names, Length(Names) + 1);
