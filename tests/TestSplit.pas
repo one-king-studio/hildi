@@ -157,8 +157,12 @@ end;
   Resolvable` pins that. }
 function UnitPath(const AUnitName: string): string;
 const
-  LibDirs: array[0..4] of string = (
-    'async', 'shell', 'changes', 'fileignore', 'tui/core');
+  { app/ and domain/ were added in the src-root split (docs/design/
+    modularity.md §8). Missing them here is SILENT - the closure walk stops and
+    the boundary assertions pass vacuously - which is precisely why this list is
+    pinned by TestEveryLibraryUnitIsResolvable. }
+  LibDirs: array[0..6] of string = (
+    'app', 'domain', 'async', 'shell', 'changes', 'fileignore', 'tui/core');
   WidgetDir = 'tui/widgets';
 var
   I: Integer;
