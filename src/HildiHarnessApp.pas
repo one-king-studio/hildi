@@ -34,6 +34,7 @@ uses
   HildiModalHost,
   HildiProviderService,
   HildiAgentService,
+  HildiSessionService,
   HildiSkillModal,
   HildiMcpModal,
   TUIWidgetsActions,
@@ -971,7 +972,7 @@ end;
 procedure THarnessApp.RefreshRecentSessions;
 var
   Rows: TSessionRowArray;
-  Err: TStoreError;
+  SvcErr: string;
   I, N: Integer;
   Titles: array of string;
 begin
@@ -984,8 +985,8 @@ begin
     FPanel.SetRecentSessions([]);
     Exit;
   end;
-  if not FSession.Store.ListSessionRows(FSession.WorkspaceId, False, Rows, Err)
-  then
+  if not TSessionService.List(
+    FSession.Store, FSession.WorkspaceId, False, Rows, SvcErr) then
   begin
     FPanel.SetRecentSessions([]);
     Exit;
@@ -1116,7 +1117,7 @@ end;
 procedure THarnessApp.StartNewSession;
 var
   Id: string;
-  StoreErr: TStoreError;
+  SvcErr: string;
 begin
   if (FSession = nil) or (FSession.Store = nil) then
   begin
@@ -1124,9 +1125,10 @@ begin
     Exit;
   end;
   Id := '';
-  if not FSession.Store.CreateSession(FSession.WorkspaceId, Id, StoreErr) then
+  if not TSessionService.Create(
+    FSession.Store, FSession.WorkspaceId, Id, SvcErr) then
   begin
-    AppendError('could not start a session: ' + StoreErr.Message);
+    AppendError('could not start a session: ' + SvcErr);
     Exit;
   end;
   SwitchSession(Id);
@@ -1650,7 +1652,7 @@ procedure THarnessApp.UpdateHeader;
 var
   Context, Title, Left, Lbl, Parent: string;
   Depth: Integer;
-  StoreErr: TStoreError;
+  SvcErr: string;
   MaxW: Integer;
 begin
   { Read the persisted session, so a live session and a resumed one show the
@@ -1668,9 +1670,9 @@ begin
   Lbl := '';
   if (FSession.Store <> nil) then
   begin
-    FSession.Store.SessionTitle(FSession.SessionId, Title, StoreErr);
-    FSession.Store.SessionLineage(FSession.SessionId, Parent, Depth, Lbl,
-      StoreErr);
+    TSessionService.Title(FSession.Store, FSession.SessionId, Title, SvcErr);
+    TSessionService.Lineage(FSession.Store, FSession.SessionId, Parent, Depth,
+      Lbl, SvcErr);
     Left := SessionDisplayName(Lbl, Title, FSession.SessionId);
   end;
   { Before a session exists there is nothing to name it by, and an empty title
@@ -3090,13 +3092,13 @@ end;
 procedure THarnessApp.RefreshSessions;
 var
   Rows: TSessionRowArray;
-  StoreErr: TStoreError;
+  SvcErr: string;
   I: Integer;
 begin
   if (FSessionsModal = nil) or (FSession = nil) or (FSession.Store = nil) then
     Exit;
-  if FSession.Store.ListSessionRows(FSession.WorkspaceId,
-    FSessionsModal.ShowArchived, Rows, StoreErr) then
+  if TSessionService.List(FSession.Store, FSession.WorkspaceId,
+    FSessionsModal.ShowArchived, Rows, SvcErr) then
   begin
     { Every row identifies its session the same way the header does:
       `<label> - <latest turn title>`, the label falling back to the short id.
@@ -4258,7 +4260,7 @@ end;
 procedure THarnessApp.OnSessionAction(const ASessionId: string;
   AAction: TSessionAction);
 var
-  Err: TStoreError;
+  SvcErr: string;
   I: Integer;
   Rows: TSessionRowArray;
   Pinned, Archived: Boolean;
@@ -4268,7 +4270,7 @@ begin
   { Find the row's current flags, then toggle. }
   Pinned := False;
   Archived := False;
-  if FSession.Store.ListSessionRows(FSession.WorkspaceId, True, Rows, Err) then
+  if TSessionService.List(FSession.Store, FSession.WorkspaceId, True, Rows, SvcErr) then
     for I := 0 to High(Rows) do
       if Rows[I].Id = ASessionId then
       begin
@@ -4278,9 +4280,9 @@ begin
       end;
   case AAction of
     saTogglePin:
-      FSession.Store.SetSessionPinned(ASessionId, not Pinned, Err);
+      TSessionService.Pin(FSession.Store, ASessionId, not Pinned, SvcErr);
     saToggleArchive:
-      FSession.Store.SetSessionArchived(ASessionId, not Archived, Err);
+      TSessionService.Archive(FSession.Store, ASessionId, not Archived, SvcErr);
   else
     ;
   end;
@@ -4290,14 +4292,14 @@ end;
 
 procedure THarnessApp.OnSessionRename(const ASessionId, ANewTitle: string);
 var
-  Err: TStoreError;
+  SvcErr: string;
 begin
   if (FSession = nil) or (FSession.Store = nil) or (ASessionId = '') then
     Exit;
   { A rename names the AGENT, so it writes the label - not the title override.
     The extracted title keeps tracking the latest turn; the label is the
     operator's own handle. Clearing it falls back to the short session id. }
-  FSession.Store.SetSessionLabel(ASessionId, ANewTitle, Err);
+  TSessionService.Rename(FSession.Store, ASessionId, ANewTitle, SvcErr);
   { A rename of the current session renames the header too. }
   if (FSession <> nil) and (ASessionId = FSession.SessionId) then
     UpdateHeader;
@@ -4703,7 +4705,7 @@ var
   Entries: TSubagentEntryArray;
   I: Integer;
   Title: string;
-  StoreErr: TStoreError;
+  SvcErr: string;
 begin
   { Each row shows what its child is WORKING ON, so the list answers "which of
     these is doing the thing I care about" rather than "how many children do I
@@ -4715,7 +4717,7 @@ begin
   for I := 0 to High(Entries) do
   begin
     Title := '';
-    if FSession.Store.SessionTitle(Entries[I].SessionId, Title, StoreErr) then
+    if TSessionService.Title(FSession.Store, Entries[I].SessionId, Title, SvcErr) then
       FAgentList.SetTurnTitle(Entries[I].SessionId, Title);
   end;
 end;
@@ -4967,7 +4969,7 @@ var
   Id: Integer;
   Err: string;
   Parent, Depth, Lbl: string;
-  StoreErr: TStoreError;
+  SvcErr: string;
   D: Integer;
 begin
   { Best-effort throughout: a takeover must not fail because a notice could not
@@ -4977,12 +4979,12 @@ begin
   if (FSession.Store = nil) then
     Exit;
 
-  if not FSession.Store.SessionLineage(AChildId, Parent, D, Lbl, StoreErr) then
+  if not TSessionService.Lineage(FSession.Store, AChildId, Parent, D, Lbl, SvcErr) then
     Exit;
 
   { Detach FIRST: after this the child is nobody's, and a parent that missed the
     notice still cannot issue it further instructions through the supervisor. }
-  FSession.Store.DetachSession(AChildId, StoreErr);
+  TSessionService.Detach(FSession.Store, AChildId, SvcErr);
 
   Board := TSqliteBoardStore.Create(FSession.Store);
   Entry := Default(TBoardEntry);

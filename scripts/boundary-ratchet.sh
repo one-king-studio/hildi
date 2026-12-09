@@ -32,8 +32,8 @@ APP=src/HildiHarnessApp.pas
 # Ceilings. Measured at 8090dcc. LOWER THESE as services absorb the calls
 # (card #40); never raise one to make the gate pass - a raise is the exact drift
 # this file exists to prevent.
-CEIL_STORE_CALLS=22
-CEIL_STORE_METHODS=14
+CEIL_STORE_CALLS=10
+CEIL_STORE_METHODS=6
 # Measured, not guessed: TAgentRow(+Array), TProviderRow(+Array),
 # TSessionViewRowArray, TStoreError. An earlier draft set this to 4 from memory
 # and the report immediately caught it - which is the ratchet doing its job on
