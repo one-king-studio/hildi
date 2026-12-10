@@ -44,10 +44,10 @@ process's own working directory.**
 | `hildi-agent` (runtime) | **Yes**, via the same path: it builds a `THarnessSession`, which opens a `TSessionView`. | same line |
 | `hildi-agent-cli` (CLI) | **Yes, twice by accident** — once in the example, then again inside the view. | `examples/agent_cli.pas` and `TSessionView.Init` |
 
-The mechanism: `LoadDotEnvFile` (`src/HildiEnv.pas`) parses `NAME=VALUE` and
+The mechanism: `LoadDotEnvFile` (`src/domain/HildiEnv.pas`) parses `NAME=VALUE` and
 applies each pair **only if the variable is not already set**, so shell
 environment wins over `.env`. It is called in exactly two places:
-`src/HildiHarnessView.pas` (the harness) and `examples/agent_cli.pas` (the CLI).
+`src/app/HildiHarnessView.pas` (the harness) and `examples/agent_cli.pas` (the CLI).
 The TUI example never calls it.
 
 Why the TUI still "has" the variables: the runtime it spawns inherits the TUI's
@@ -163,11 +163,11 @@ Later stages depend on earlier ones; each is independently useful.
 
 ## Dependencies
 
-- `src/HildiLLM.pas` — `TLLMConfig`, `ResolveLLMConfig`, `BuildRequestBody`.
-- `src/HildiEnv.pas` — `LoadDotEnvFile`, `GetEnvLegacy`.
-- `src/HildiStore.pas` — the `settings` table (flat key/value) and the
+- `src/llm/LLMClient.pas` — `TLLMConfig`, `ResolveLLMConfig`, `BuildRequestBody`.
+- `src/domain/HildiEnv.pas` — `LoadDotEnvFile`, `GetEnvLegacy`.
+- `src/domain/HildiStore.pas` — the `settings` table (flat key/value) and the
   `credentials` mechanism.
-- `src/HildiSessionProtocol.pas` — only if a stage must cross the spawn boundary
+- `src/domain/HildiSessionProtocol.pas` — only if a stage must cross the spawn boundary
   with something the environment cannot carry.
 
 ## Sequencing

@@ -368,9 +368,9 @@ find src -maxdepth 1 -name '*.pas' | wc -l          # flat root units
 find src -maxdepth 1 -name '*.pas' -exec cat {} + | wc -l
 
 # the god object
-wc -l src/HildiHarnessApp.pas
-sed -n '/^uses/,/;/p' src/HildiHarnessApp.pas | tr ',' '\n' | grep -cE '^\s*[A-Z]'
-grep -cE '^    (procedure|function) ' src/HildiHarnessApp.pas
+wc -l src/app/HildiHarnessApp.pas
+sed -n '/^uses/,/;/p' src/app/HildiHarnessApp.pas | tr ',' '\n' | grep -cE '^\s*[A-Z]'
+grep -cE '^    (procedure|function) ' src/app/HildiHarnessApp.pas
 
 # churn: change-frequency is the real coupling signal
 git log --format= --name-only -300 -- src/ | grep -E '^src/.*\.pas$' \

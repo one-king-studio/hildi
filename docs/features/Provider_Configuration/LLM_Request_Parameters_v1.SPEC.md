@@ -116,10 +116,10 @@ The body gains its keys **after** `stream_options` and **before** `messages`:
 
 ### Prior Art & Reuse
 
-- `TLLMConfig` + `ResolveLLMConfig` (`src/HildiLLM.pas`) already exist and already
+- `TLLMConfig` + `ResolveLLMConfig` (`src/llm/LLMClient.pas`) already exist and already
   do env-with-legacy-fallback for `model` and `ApiKey`. This extends that record
   and that function; no new unit.
-- `GetEnvLegacy` (`src/HildiEnv.pas`) is the established env accessor and already
+- `GetEnvLegacy` (`src/domain/HildiEnv.pas`) is the established env accessor and already
   handles the rename fallback.
 - `BuildRequestBody` already builds a `TJSONObject` and is already asserted on by
   `tests/TestLLM.pas` through `TFakeTransport.LastBody`. The tests extend rather

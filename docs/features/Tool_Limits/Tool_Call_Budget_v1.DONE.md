@@ -5,7 +5,7 @@ checks).
 
 ## What shipped
 
-`src/HildiAgent.pas`, `TAgentLoop.DoSend`:
+`src/domain/HildiAgent.pas`, `TAgentLoop.DoSend`:
 
 - The budget is counted in **calls**: `BatchCalls := Length(ToolCalls)`,
   `PriorCalls := ToolCalls`, `Inc(ToolCalls, BatchCalls)` at the top of the tool

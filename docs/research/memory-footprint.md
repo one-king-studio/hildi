@@ -173,7 +173,7 @@ Re-measuring that session after the cap is the next number worth having.
 
 `TSSEParser` assembled the reply with
 `FResult.Message.Content := FResult.Message.Content + Content.AsString`
-(`src/HildiLLM.pas`), which reallocates and copies the whole prefix on **every**
+(`src/llm/LLMClient.pas`), which reallocates and copies the whole prefix on **every**
 delta. Now two `TStringBuilder`s (`FContentBuf`, `FReasoningBuf`) grow
 geometrically and the result is materialised on read.
 

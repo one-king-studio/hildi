@@ -6,9 +6,9 @@
 
 ## Phase 1 — Contract (no behaviour change)
 
-- [ ] `src/HildiLLM.pas`: add `TLLMParam` and the seven parameter fields to
+- [ ] `src/llm/LLMClient.pas`: add `TLLMParam` and the seven parameter fields to
       `TLLMConfig`, all defaulting to unset.
-      Files: `src/HildiLLM.pas`
+      Files: `src/llm/LLMClient.pas`
       Done when: the tree compiles and the whole existing suite is still green,
       proving the new fields changed nothing.
 
@@ -16,17 +16,17 @@
 
 - [ ] `ResolveLLMConfig` fills an unset field from its `HILDI_LLM_*` variable,
       via `GetEnvLegacy`, never overwriting a field the caller already set.
-      Files: `src/HildiLLM.pas`
+      Files: `src/llm/LLMClient.pas`
 - [ ] An unparseable or out-of-range value fails with `leConfig`, naming the
       variable, before any I/O. Not clamped.
-      Files: `src/HildiLLM.pas`
+      Files: `src/llm/LLMClient.pas`
 - [ ] `HILDI_LLM_STOP` splits on commas and drops empty segments.
 
 ## Phase 3 — Serialisation
 
 - [ ] `BuildRequestBody` emits each set parameter, after `stream_options` and
       before `messages`, with the provider's JSON type.
-      Files: `src/HildiLLM.pas`
+      Files: `src/llm/LLMClient.pas`
       Done when: every key is absent when its field is unset.
 
 ## Phase 4 — Momentum
@@ -63,9 +63,9 @@
 
   | Call site | Change |
   | --- | --- |
-  | `src/HildiLLM.pas:836` (`TLLMClient.Create`) | a constructor cannot return an error: carry it as a field and surface it from `Complete`, which already has an `out AError: TLLMError` |
-  | `src/HildiHarnessSession.pas:1639` | propagate as a session init failure |
-  | `src/HildiHarnessView.pas:228` | display-only path: keep the last good value, surface the error in the view |
+  | `src/llm/LLMClient.pas` (`TLLMClient.Create`) | a constructor cannot return an error: carry it as a field and surface it from `Complete`, which already has an `out AError: TLLMError` |
+  | `src/domain/HildiHarnessSession.pas:1639` | propagate as a session init failure |
+  | `src/app/HildiHarnessView.pas:228` | display-only path: keep the last good value, surface the error in the view |
   | `examples/agent_cli.pas:1057` | report and exit non-zero |
   | `tests/TestLLM.pas:184,199` | assert `True` |
   | `tests/SmokeRunner.pas:9` | comment only |

@@ -89,8 +89,8 @@ The dialog itself is a `TModal` descendant following `TSkillModal`'s host shape.
 
 ### Component Boundaries
 
-- `src/HildiProviderDialog.pas` — the widget and the pure `ProviderListItems`.
-- `src/HildiHarnessApp.pas` — registration, the `/provider` arm, the host.
+- `src/app/HildiProviderDialog.pas` — the widget and the pure `ProviderListItems`.
+- `src/app/HildiHarnessApp.pas` — registration, the `/provider` arm, the host.
 - No change to the runtime, the protocol, or `src/llm/`.
 
 ## Validation Rules

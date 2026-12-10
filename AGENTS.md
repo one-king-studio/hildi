@@ -63,8 +63,16 @@ Full pattern: `docs/guidelines/ponytail.md`.
 
 ## Project Structure
 
-- `src/` — library units, PascalCase (`HildiProcess.pas`), with subdirectories
-  for `shell/`, `tui/`, `async/`, `changes/`, `markdown/`, and `fileignore/`
+- `src/` — library units, PascalCase (`HildiProcess.pas`), split by boundary:
+  - `app/` — the TUI and its dialogs (`HildiHarness*`, `*Modal`, `*Form`,
+    `*Dialog`, `Chat`, `Compose`, `Dashboard`)
+  - `domain/` — store, session, agent, skills, MCP, board, tasks, approval,
+    shell, cli, workspace
+  - extracted libraries — `shell/`, `llm/`, `markdown/`, `async/`, `changes/`,
+    `tui/`, `fileignore/`
+  **Nothing lives at the `src/` root.** The split is enforced by
+  `make boundary-ratchet` and three standalone gates; see
+  `docs/design/modularity.md`.
 - `tests/` — fpcunit test suites
 - `examples/` — runnable example programs
 - `scripts/` — developer tooling (watch loop)

@@ -6,7 +6,7 @@
 
 ## Phase 0 — Re-check the migration number
 
-- [ ] `git log --oneline main -- src/HildiStore.pas` and confirm the highest
+- [ ] `git log --oneline main -- src/domain/HildiStore.pas` and confirm the highest
       `Version :=` on main. It is **21** as of `d4072f0`; the MCP lane claims 22.
       Re-check immediately before landing — two branches claiming one integer is
       silent, with no error and no red test.
@@ -17,7 +17,7 @@
 
 - [ ] Migration **23**: the `providers` table and the partial unique index that
       makes "exactly one active" a database invariant.
-      Files: `src/HildiStore.pas`
+      Files: `src/domain/HildiStore.pas`
       Done when: a fresh store and an existing store both migrate, and
       `StoreSchemaVersion` reports 23.
 
@@ -25,7 +25,7 @@
 
 - [ ] `TProviderRow` / `TProviderRowArray`, with a `Has*` boolean per nullable
       parameter so `NULL` is distinguishable from `0.0`.
-      Files: `src/HildiStore.pas`
+      Files: `src/domain/HildiStore.pas`
 - [ ] `SaveProvider` (insert-or-update by name), `LoadProvider`, `ListProviders`,
       `DeleteProvider`.
 - [ ] `SetActiveProvider` / `ActiveProvider`, the clear-old-and-set-new in one
@@ -36,8 +36,8 @@
 ## Phase 3 — Resolution
 
 - [ ] `ResolveProviderConfig`: store → environment → built-in default.
-      Files: `src/HildiHarnessSession.pas` (the session owns "which provider"),
-      `src/HildiLLM.pas` only for the validation reuse.
+      Files: `src/domain/HildiHarnessSession.pas` (the session owns "which provider"),
+      `src/llm/LLMClient.pas` only for the validation reuse.
       Done when: an install with no provider row produces byte-identical
       behaviour to today.
 - [ ] A bad **stored** value is reported through the same `leConfig` path Stage 1
