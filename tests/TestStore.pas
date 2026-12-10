@@ -11,7 +11,7 @@ uses
   {$ifdef unix}BaseUnix,{$endif}
   HildiSQLITE,
   HildiStore, HildiSession, LLMClient,
-  HildiMCPConfig;
+  HildiMCPConfig, HildiStoreMigrations;
 
 type
   TStoreTest = class(TTestCase)
@@ -26,6 +26,12 @@ type
     procedure TearDown; override;
   published
     procedure TestOpenCreatesDatabase;
+    { The migration list is a SHARED MUTABLE RESOURCE and a duplicate version
+      is SILENT: a database already at version N skips the second migration
+      numbered N, with no error and no failing test. Two lanes have collided on
+      this twice. Extracting the schema into HildiStoreMigrations (card #43) is
+      only worth it if the numbering is actually pinned, which is this test. }
+    procedure TestMigrationVersionsAreUniqueAndContiguous;
     procedure TestOpenAppliesMigrations;
     procedure TestOpenIsIdempotent;
     procedure TestOpenUnwritablePathFails;
@@ -205,6 +211,38 @@ begin
     AssertTrue('reports open', S.IsOpen);
   finally
     S.Free;
+  end;
+end;
+
+procedure TStoreTest.TestMigrationVersionsAreUniqueAndContiguous;
+var
+  M: TMigrationArray;
+  I, Seen: Integer;
+begin
+  M := DefaultMigrations;
+  AssertTrue('there is at least one migration', Length(M) > 0);
+
+  { UNIQUE. A duplicate is the silent one: the second migration never runs. }
+  for I := 0 to High(M) do
+    for Seen := I + 1 to High(M) do
+      AssertTrue(Format('version %d appears twice ("%s" and "%s")',
+        [M[I].Version, M[I].Name, M[Seen].Name]),
+        M[I].Version <> M[Seen].Version);
+
+  { CONTIGUOUS from 1. A gap means a database can never reach a later version:
+    the runner stops at the hole and every migration above it is unreachable. }
+  for I := 0 to High(M) do
+    AssertEquals(Format('migration %d must be version %d', [I, I + 1]),
+      I + 1, M[I].Version);
+
+  { NAMED and non-empty. An unnamed migration is one nobody can identify in a
+    database's own history when something goes wrong. }
+  for I := 0 to High(M) do
+  begin
+    AssertTrue(Format('migration %d has a name', [M[I].Version]),
+      M[I].Name <> '');
+    AssertTrue(Format('migration %d has statements', [M[I].Version]),
+      Length(M[I].Statements) > 0);
   end;
 end;
 

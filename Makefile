@@ -154,7 +154,13 @@ else
 TESTARGS += --all
 endif
 
-LIB_SRCS  := $(wildcard $(SRC)/*.pas)
+# app/ and domain/ were added when src root was split (card #41). Without them
+# this expands to NOTHING - no .pas is left at the root - and every target
+# silently reuses a stale build. That happened: `make check` reported green for a
+# full session while nothing was recompiled.
+APP_SRCS  := $(wildcard $(SRC)/app/*.pas)
+DOMAIN_SRCS := $(wildcard $(SRC)/domain/*.pas)
+LIB_SRCS  := $(wildcard $(SRC)/*.pas) $(APP_SRCS) $(DOMAIN_SRCS)
 ASYNC_SRCS := $(wildcard $(SRC)/async/*.pas)
 SHELL_SRCS := $(wildcard $(SRC)/shell/*.pas)
 TUILIB_SRCS := $(wildcard $(SRC)/tui/core/*.pas) $(wildcard $(SRC)/tui/terminal/*.pas) $(wildcard $(SRC)/tui/widgets/*.pas)
