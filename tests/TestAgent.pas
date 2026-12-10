@@ -236,6 +236,17 @@ type
     function Check: Boolean;
   end;
 
+  { Cancels only once the store holds an assistant message carrying tool calls -
+    i.e. exactly between that round being committed and its batch dispatching,
+    which is the window where an unanswered tool_calls row would be written. }
+  TCancelWhenToolCallsCommitted = class
+  private
+    FStore: TRecordingStore;
+  public
+    constructor Create(AStore: TRecordingStore);
+    function Check: Boolean;
+  end;
+
   TAgentLoopTest = class(TTestCase)
   private
     FFake: TFakeTransport;
@@ -366,6 +377,7 @@ type
     procedure TestToolResultCarriesNameOkAndDuration;
     procedure TestLoopStopsWhenCancelled;
     procedure TestEarlyCancelDropsTheTurn;
+    procedure TestCancelBeforeDispatchStillAnswersTheCalls;
     procedure TestLateCancelKeepsTheTurn;
     procedure TestQueuedPromptIsInjected;
     procedure TestQueuedPromptSupersedesAToolCall;
@@ -842,6 +854,26 @@ function TCancelAfter.Check: Boolean;
 begin
   Inc(FCalls);
   Result := FCalls > FAfter;
+end;
+
+{ TCancelWhenToolCallsCommitted }
+
+constructor TCancelWhenToolCallsCommitted.Create(AStore: TRecordingStore);
+begin
+  inherited Create;
+  FStore := AStore;
+end;
+
+function TCancelWhenToolCallsCommitted.Check: Boolean;
+var
+  Msgs: TChatMessageArray;
+  I: Integer;
+begin
+  Result := False;
+  Msgs := FStore.Messages;
+  for I := 0 to High(Msgs) do
+    if (Msgs[I].Role = crAssistant) and (Length(Msgs[I].ToolCalls) > 0) then
+      Exit(True);
 end;
 
 { TAgentLoopTest }
@@ -1984,6 +2016,53 @@ begin
   AssertTrue('send ok', FLoop.Send('go', nil, Answer, Err));
   AssertEquals('the queued prompt started a second turn', 2, FFake.Calls);
   AssertEquals('the last turn answered', 'two', Answer);
+end;
+
+procedure TAgentLoopTest.TestCancelBeforeDispatchStillAnswersTheCalls;
+var
+  Rec: TRecordingStore;
+  Cancel: TCancelWhenToolCallsCommitted;
+  Answer: string;
+  Err: TLLMError;
+  Msgs: TChatMessageArray;
+  I, ToolCalls, ToolResults: Integer;
+begin
+  { THE PROVIDER-VALIDITY INVARIANT. The tool round commits the assistant
+    message carrying its tool_calls BEFORE the calls run. If a cancel then stops
+    the batch at pre-dispatch, the loop used to emit result EVENTS without
+    appending result ROWS - leaving a persisted tool_calls message with no
+    answers. The next request built from that history is rejected with a 400,
+    which wedges the session: a cancel would cost the operator the whole
+    conversation, not just the response.
+
+    Every call must therefore get a paired crTool row, however the batch ended. }
+  Rec := BuildLoopRecording;
+  RegisterDefaultTools(FTools);
+  FFake.AddResponse([ToolNameFrame(0, 'call_1', 'get_system_time'),
+    ToolArgsFrame(0, '{"reason":"t"}'), FinishFrame('tool_calls'), DoneFrame]);
+  Cancel := TCancelWhenToolCallsCommitted.Create(Rec);
+  try
+    FLoop.CancelCheck := Cancel.Check;
+    FLoop.Send('go', nil, Answer, Err);
+
+    Msgs := Rec.Messages;
+    ToolCalls := 0;
+    ToolResults := 0;
+    for I := 0 to High(Msgs) do
+    begin
+      if (Msgs[I].Role = crAssistant) and (Length(Msgs[I].ToolCalls) > 0) then
+        Inc(ToolCalls, Length(Msgs[I].ToolCalls));
+      if Msgs[I].Role = crTool then
+        Inc(ToolResults);
+    end;
+    AssertTrue('the assistant tool_calls message was persisted', ToolCalls > 0);
+    AssertEquals('every unanswered call got a paired result row',
+      ToolCalls, ToolResults);
+    AssertEquals('the paired result is a cancellation', 'call_1',
+      Msgs[High(Msgs)].ToolCallId);
+  finally
+    Cancel.Free;
+  end;
 end;
 
 procedure TAgentLoopTest.TestEarlyCancelDropsTheTurn;

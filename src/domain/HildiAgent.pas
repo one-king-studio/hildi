@@ -386,6 +386,9 @@ type
     { Emit OnToolResult and append the result to the store, in call order. }
     procedure FinishCall(const ACall: TChatToolCall; const AText: string;
       AOk: Boolean; ADurMs: Int64; const AEvents: TAgentEvents);
+    { Append the paired crTool row for a call the operator cancelled before it
+      ran, so a persisted tool_calls message is never left unanswered. }
+    procedure AppendCancelledResult(const ACall: TChatToolCall);
     { Whether AName may run concurrently with its parallel-safe siblings. }
     function IsParallelSafe(const AName: string): Boolean;
     { Answer each call with a notice instead of running the tool, so the
@@ -520,6 +523,10 @@ const
   TruncatedToolNotice =
     'your tool call was cut off before it completed and was not run. ' +
     'Resubmit it; if its arguments are large, split them across smaller calls.';
+  { The paired result that answers a call the operator cancelled before it ran.
+    It is persisted: the assistant message naming the call already is, and an
+    unanswered tool_calls message is rejected by every provider. }
+  CancelledResult = 'cancelled: the operator interrupted before this ran.';
   BuiltinGetSystemTimeName = 'get_system_time';
   ToolReasonParamName = 'reason';
   { The reason becomes a block title, so keep it a short label; the schema
@@ -1519,8 +1526,16 @@ begin
   if Assigned(FCancel) and FCancel() then
   begin
     for I := 0 to N - 1 do
+    begin
       if Assigned(AEvents.OnToolResult) then
-        AEvents.OnToolResult(ACalls[I].Id, ACalls[I].Name, 'cancelled', False);
+        AEvents.OnToolResult(ACalls[I].Id, ACalls[I].Name, CancelledResult, False);
+      { THE ROW, not only the event. The assistant message carrying these calls
+        was committed before the batch dispatched, so without a paired crTool row
+        the persisted history has a tool_calls message with no answers - a shape
+        every provider rejects with 400, which would wedge the session. Cancelling
+        must never cost the operator the conversation. }
+      AppendCancelledResult(ACalls[I]);
+    end;
     AAllOk := False;
     Exit;
   end;
@@ -1677,6 +1692,20 @@ begin
   FStore.Append(Msg);
   if Assigned(AEvents.OnToolResult) then
     AEvents.OnToolResult(ACall.Id, ACall.Name, AText, AOk);
+end;
+
+procedure TAgentLoop.AppendCancelledResult(const ACall: TChatToolCall);
+var
+  Msg: TChatMessage;
+begin
+  { Same row shape as FinishCall's, minus the work: no duration, not ok. }
+  Msg := Default(TChatMessage);
+  Msg.Role := crTool;
+  Msg.ToolCallId := ACall.Id;
+  Msg.Content := CancelledResult;
+  Msg.ToolName := ACall.Name;
+  Msg.ToolOk := False;
+  FStore.Append(Msg);
 end;
 
 function ToolSoftNotice(ACalls, AHard: Integer): string;
