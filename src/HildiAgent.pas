@@ -494,8 +494,10 @@ const
   DefaultRetryBaseMs = 500;
   DefaultRetryMaxMs = 10000;
   DefaultRetryBudgetMs = 30000;
-  { The user message that asks the model to resume a truncated response. It
-    exists only in the continuation request: never persisted, never drawn. }
+  { The instruction that asks the model to resume a truncated response. It rides
+    inside a <continuation> wrapper (HildiWrap.FormatContinuation) so it cannot
+    be mistaken for the operator's own prompt, and it exists only in the
+    continuation request: never persisted, never drawn. }
   ContinuationInstruction =
     'Continue exactly from where you stopped. Do not repeat the previous text. ' +
     'Finish the answer in the same language and format.';
@@ -1378,7 +1380,13 @@ begin
     end;
     Msg := Default(TChatMessage);
     Msg.Role := crUser;
-    Msg.Content := ContinuationInstruction;
+    { WRAPPED, or it reads as the operator telling the model to keep going. It
+      travels in the user role (the truncated fragment holds the assistant slot
+      directly above it), so the wrapper is the only thing distinguishing a
+      harness instruction from the operator's next prompt - and a model that
+      mistakes it for the latter keeps working instead of concluding, which is
+      the exact opposite of what a length cut-off means. }
+    Msg.Content := FormatContinuation(ContinuationInstruction);
     N := Length(Result.Messages);
     SetLength(Result.Messages, N + 1);
     Result.Messages[N] := Msg;

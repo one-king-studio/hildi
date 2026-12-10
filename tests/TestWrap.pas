@@ -41,6 +41,11 @@ type
     procedure TailGuardDoesNotDisownTheHarnessAdvisory;
     { Instructions are system-level, not per-message. }
     procedure InstructionsAreNotInTheStableForm;
+    { A continuation is the harness resuming a truncated response, not the
+      operator telling the model to keep going. It travels in the user role, so
+      the wrapper is the only thing that says whose words they are. }
+    procedure ContinuationIsWrappedAndNamesItsAuthor;
+    procedure ContinuationEscapesItsInstruction;
   end;
 
 implementation
@@ -249,6 +254,29 @@ begin
     Pos('<instructions>', S) = 0);
   AssertTrue('the instruction text is available for the system prompt',
     Pos('frontmatter', UserInstructions) > 0);
+end;
+
+procedure TWrapTest.ContinuationIsWrappedAndNamesItsAuthor;
+var
+  S: string;
+begin
+  S := FormatContinuation('Continue exactly from where you stopped.');
+  AssertTrue('opens its own element: ' + S, Pos('<continuation>', S) = 1);
+  AssertTrue('closes it', Pos('</continuation>', S) > 0);
+  { NOT <message>: that is precisely the element a model reads as the user's
+    own words, which is the misreading this wrapper exists to prevent. }
+  AssertTrue('is not presented as a user message', Pos('<message>', S) = 0);
+  AssertTrue('carries the instruction', Pos('Continue exactly', S) > 0);
+end;
+
+procedure TWrapTest.ContinuationEscapesItsInstruction;
+var
+  S: string;
+begin
+  S := FormatContinuation('a < b & c');
+  AssertTrue('escaped', Pos('a &lt; b &amp; c', S) > 0);
+  { And the instruction cannot close the wrapper early. }
+  AssertTrue('cannot break out', Pos('</continuation>a', S) = 0);
 end;
 
 initialization

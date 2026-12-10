@@ -287,6 +287,7 @@ type
     procedure TestContinuationCommitsOneMessage;
     procedure TestContinuationMergesReasoning;
     procedure TestContinuationRequestCarriesPending;
+    procedure TestContinuationIsMarkedAsHarness;
     procedure TestEmptyContentTruncationContinues;
     procedure TestContinuationCapFailsTurn;
     procedure TestContinuationDisabledFailsImmediately;
@@ -2105,6 +2106,43 @@ begin
   AssertTrue('the pending fragment is sent', Pos('partial', FFake.LastBody) > 0);
   AssertTrue('the instruction is sent',
     Pos('Continue exactly', FFake.LastBody) > 0);
+end;
+
+procedure TAgentLoopTest.TestContinuationIsMarkedAsHarness;
+var
+  Answer: string;
+  Err: TLLMError;
+  Body, LastUser: string;
+  N: Integer;
+begin
+  { A continuation is the HARNESS resuming a truncated response - not the
+    operator saying "keep going". Sent as a bare crUser turn it reads as the
+    latter, and a model that takes it as a fresh instruction keeps working
+    instead of concluding: the loop runs longer than it should, which is the
+    opposite of what a length cut-off is for.
+
+    So the instruction carries a <continuation> wrapper naming its author, the
+    same way <ambient> and <handoff> do, and that wrapper is what the model has
+    to read it as. }
+  BuildLoopRecording;
+  FFake.AddResponse([TextDelta('partial '), FinishFrame('length'), DoneFrame]);
+  FFake.AddResponse([TextDelta('answer'), FinishFrame('stop'), DoneFrame]);
+  AssertTrue('send ok', FLoop.Send('go', nil, Answer, Err));
+
+  Body := FFake.LastBody;
+  N := MessageCount(Body);
+  LastUser := ContentAt(Body, N - 1);
+  AssertTrue('the continuation is wrapped as the harness speaking: ' + LastUser,
+    Pos('<continuation', LastUser) > 0);
+  AssertTrue('and closes its wrapper', Pos('</continuation>', LastUser) > 0);
+  AssertTrue('the instruction still rides it',
+    Pos('Continue exactly', LastUser) > 0);
+  { Provenance comes from the GUARD naming <continuation> as the harness
+    speaking, not from wording inside the wrapper body. Assert the guard's
+    sentence, so an edit that drops the element from that list fails here. }
+  AssertTrue('the guard names <continuation> as the harness speaking: ' + LastUser,
+    (Pos('the instruction inside', LastUser) > 0) and
+    (Pos('<continuation>', LastUser) > 0));
 end;
 
 procedure TAgentLoopTest.TestEmptyContentTruncationContinues;
