@@ -35,6 +35,32 @@ buffer. They are the cost of it.
 
 ## Decision
 
+### The definition of a persistable turn
+
+**A turn becomes live — and is persisted — as soon as EITHER of these exists:**
+
+- **(a)** an assistant message (a committed response, continuation-merged, or a
+  `tool_calls` message), **or**
+- **(b)** a tool call together with its results.
+
+**Before either, the turn is not a turn.** It exists only in memory, so a cancel
+discards it entirely: no turn row, no user message, nothing a reader could see.
+The prompt goes back to the composer.
+
+This is not a new mechanism — it is what `Committed` already tracks. The flag
+flips precisely where condition (a) first becomes true (`HildiAgent.pas`, after
+`CommitResponse`). The change is to name it for what it means (`Persistable`)
+and to make the cancel path obey it: **persistable turns are never dropped;
+non-persistable turns leave no trace.** The current code does the opposite of the
+first half — it calls `DropTurnMessages` whenever `not Committed`, which is right
+— but keeps the turn row around, so a cancelled no-op turn is still visible.
+
+Consequence worth stating plainly: a long reasoning response the operator cancels
+is discarded **whole**, and if it was the only thing in the turn, the turn leaves
+no record at all. That is the operator's stated preference.
+
+### The unit within a turn
+
 **The unit of durability is the response, not the turn.**
 
 A *response* is everything produced for one assistant turn of the conversation,
@@ -108,17 +134,24 @@ not at the end of the turn.
 
 ## Contracts
 
-No new public type is required to express the boundary, but the turn outcome
-needs to say why it closed:
+No new public type is required to express the boundary, and **no new status is
+needed**.
 
-```pascal
-TTurnStatus = (
-  tsCompleted,      // a proper stop
-  tsCancelled,      // the operator interrupted
-  tsFailed,         // an error ended it
-  tsSuperseded      // a queued message closed it; a new turn follows
-);
-```
+An earlier draft proposed `tsSuperseded` for a turn closed by a queued message.
+It is dropped: the existing `TTurnStatus = (tsRunning, tsCompleted, tsFailed,
+tsCancelled, tsUndone)` (`HildiSession.pas:43`) covers it.
+
+- A queued message closes a live turn exactly as a stop does — `tsCompleted`,
+  with its work intact. The UI's gates on `tsCompleted` (the turn divider, the
+  changes summary, `/undo` selectability) are all *correct* for such a turn.
+- A `tsSuperseded` value would either be treated as "not completed" and lose
+  those, or have to be added to every `= tsCompleted` test — i.e. `tsCompleted`
+  under another name.
+- A turn superseded **before** it became live produces no row at all, per the
+  persistable-turn rule, so there is nothing to mark.
+
+That which actually differs — a different prompt arriving next — is already
+visible in the message sequence.
 
 The persisted shape is unchanged: `sessions -> turns -> messages`, with a turn's
 `status` the only thing a reader needs beyond its messages. **A client polls
@@ -136,7 +169,7 @@ specification buys.
 - Cancel mid-batch after an assistant-with-tool-calls is persisted: paired
   `cancelled` results are written, and a follow-up request succeeds (the
   anti-400 test).
-- A queued message closes the turn as `tsSuperseded` and opens a new one whose
+- A queued message closes the turn as `tsCompleted` and opens a new one whose
   first request contains the queued text.
 - `DropTurnMessages` is never called from a cancel path (assert via a recording
   store).
@@ -151,12 +184,13 @@ specification buys.
 
 ## Open questions
 
-1. **A reasoning-only cancellation.** The operator discards the message. Should
-   the turn record anything at all (a `tsCancelled` turn with no assistant row),
-   so a reader can tell "cancelled" from "never ran"?
-2. **`tsSuperseded` vs `tsCompleted`.** Superseding a turn is a normal operator
-   action, not a failure. One status or two? This spec assumes two, because the
-   UI will likely want to draw them differently later.
-3. **Does a cancelled in-flight response cost the operator anything?** The tokens
-   were billed; the text is discarded. Accepted, but worth recording so it is a
-   decision rather than an accident.
+1. **A cancellation before the turn is live.** Settled by the persistable-turn
+   definition: no assistant row and no tool call+results means no turn at all, so
+   the row is removed along with its messages. There is nothing for a reader to
+   see and nothing to mark.
+2. **Does a cancelled in-flight response cost the operator anything?** The tokens
+   were billed; the text is discarded. Accepted, but recorded so it is a decision
+   rather than an accident.
+3. **Should a cancelled live turn keep `tsCancelled` or report `tsCompleted`?**
+   The spec keeps `tsCancelled` so a reader can tell an interrupted turn from one
+   that ran to a stop, and so the UI keeps drawing no turn divider for it.
