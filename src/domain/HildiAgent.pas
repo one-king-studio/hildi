@@ -1291,20 +1291,19 @@ end;
 function IsPrewrappedUserMessage(const AContent: string): Boolean;
 begin
   { A message carrying its own element wrapper must get no <message> wrapper and
-    no TAIL. Two reasons, both about byte-identity:
+    no TAIL: the body has to stay identical across requests, or the prefix cache
+    is lost and the "never disappears" contract costs tokens every turn.
 
-      ambient / handoff / skill  the body has to stay identical across requests,
-                                 or the prefix cache is lost and the "never
-                                 disappears" contract costs tokens every turn
-      continuation               the resume is MECHANICAL, not a decision point:
-                                 the dynamic context was already delivered with
-                                 the request that got cut off, so repeating it
-                                 spends tokens to tell the model something it
-                                 read one request ago - and makes the resume
-                                 look like a fresh turn from the operator }
+    CONTINUATION IS DELIBERATELY NOT IN THIS SET. An earlier local commit added
+    it, reasoning that a resume is mechanical and should not repeat dynamic
+    context. That lost to a correctness argument from the other side of the
+    merge: the TAIL is what carries the guard, and the guard is the only thing
+    that tells the model the continuation is HARNESS speech rather than the
+    operator saying "keep going". Without it a model cut off mid-answer treats
+    the cut-off as licence to keep working - the exact bug both commits were
+    fixing. A few hundred tokens is the cheaper mistake. }
   Result := (Pos('<ambient', AContent) = 1) or (Pos('<handoff', AContent) = 1)
-    or (Pos('<skill_content', AContent) = 1)
-    or (Pos('<continuation', AContent) = 1);
+    or (Pos('<skill_content', AContent) = 1);
 end;
 
 function RetryBackoffMs(AAttempt, ABaseMs, AMaxMs: Integer): Integer;
