@@ -290,6 +290,7 @@ type
     procedure TestContinuationIsMarkedAsHarness;
     procedure TestEmptyContentTruncationContinues;
     procedure TestContinuationCapFailsTurn;
+    procedure TestContinuationBudgetIsPerResponseNotPerTurn;
     procedure TestContinuationDisabledFailsImmediately;
     procedure TestContinuationHonoursContextGuard;
     procedure TestTruncatedToolCallIsNotExecuted;
@@ -2179,6 +2180,28 @@ begin
   AssertTrue('send ok', FLoop.Send('go', nil, Answer, Err));
   AssertEquals('answer', 'done', Answer);
   AssertEquals('two requests', 2, FFake.Calls);
+end;
+
+procedure TAgentLoopTest.TestContinuationBudgetIsPerResponseNotPerTurn;
+var
+  Answer: string;
+  Err: TLLMError;
+begin
+  { MaxContinuations bounds followups for ONE response, not for the turn. With a
+    cap of 1, a turn that truncates, runs a tool round, then truncates again must
+    succeed: each response spent its own single continuation. Counting per turn
+    kills a model that is faithfully inching forward through a large file, since
+    every round made real progress. }
+  BuildLoopRecording(1);
+  RegisterDefaultTools(FTools);
+  FFake.AddResponse([TextDelta('a'), FinishFrame('length'), DoneFrame]);
+  FFake.AddResponse([TextDelta('b'), FinishFrame('tool_calls'), DoneFrame]);
+  FFake.AddResponse([ToolNameFrame(0, 'call_1', 'get_system_time'),
+    ToolArgsFrame(0, '{"reason":"t"}'), FinishFrame('tool_calls'), DoneFrame]);
+  FFake.AddResponse([TextDelta('c'), FinishFrame('length'), DoneFrame]);
+  FFake.AddResponse([TextDelta('d'), FinishFrame('stop'), DoneFrame]);
+  AssertTrue('each response got its own continuation budget',
+    FLoop.Send('go', nil, Answer, Err));
 end;
 
 procedure TAgentLoopTest.TestContinuationCapFailsTurn;

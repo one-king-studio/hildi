@@ -202,7 +202,12 @@ begin
 
   Path := AConfig.WorkspacePath;
   if Path = '' then
-    Path := GetEnvironmentVariable('HILDI_WORKSPACE');
+    { GetEnvLegacy, NOT GetEnvironmentVariable: LoadDotEnvFile writes through
+      libc setenv, and the RTL reader returns its process-start snapshot, so a
+      value set only in .env is invisible to it. That made HILDI_WORKSPACE,
+      HILDI_MAX_CONTEXT_TOKENS and the settings below silently unset for anyone
+      who configured them in the file rather than the shell. }
+    Path := GetEnvLegacy('HILDI_WORKSPACE');
   FWorkspace := TWorkspace.Open(Path, Err);
   if FWorkspace = nil then
   begin
@@ -216,7 +221,7 @@ begin
   FMaxContextTokens := AConfig.MaxContextTokens;
   if FMaxContextTokens = 0 then
   begin
-    EnvValue := GetEnvironmentVariable('HILDI_MAX_CONTEXT_TOKENS');
+    EnvValue := GetEnvLegacy('HILDI_MAX_CONTEXT_TOKENS');
     if EnvValue <> '' then
       FMaxContextTokens := StrToIntDef(EnvValue, 0);
   end;

@@ -29,11 +29,15 @@ type
     procedure TestHistoryTailIsBounded;
     procedure TestHistoryPageReturnsEarlierRows;
     procedure TestMaxContextTokensOverride;
+    procedure TestDotEnvValueReachesTheView;
     procedure TestLazySessionDefersCreation;
     procedure TestEnsureSessionCreatesOnDemand;
   end;
 
 implementation
+
+uses
+  HildiEnv;
 
 procedure THarnessViewTest.SetUp;
 begin
@@ -198,6 +202,44 @@ begin
     AssertEquals('override applied', 1000000, View.MaxContextTokens);
   finally
     View.Free;
+  end;
+end;
+
+procedure THarnessViewTest.TestDotEnvValueReachesTheView;
+var
+  View: TSessionView;
+  Err, SavedDir: string;
+  Cfg: THarnessSessionConfig;
+  F: TStringList;
+begin
+  { THE BUG THIS PINS: the view loads ./.env through libc setenv, then read the
+    value back with the RTL reader, which never sees a later setenv. A setting
+    that exists ONLY in .env was therefore silently ignored - which is exactly
+    how a context limit of 1,000,000 sat at the 120k default for a whole
+    session. The value must come from the file, with nothing in the shell. }
+  SavedDir := GetCurrentDir;
+  F := TStringList.Create;
+  try
+    F.Add('HILDI_MAX_CONTEXT_TOKENS=1000000');
+    F.SaveToFile(IncludeTrailingPathDelimiter(FDir) + '.env');
+    SetCurrentDir(FDir);
+    try
+      Cfg := Config('');
+      Cfg.MaxContextTokens := 0;
+      View := TSessionView.Open(Cfg, Err);
+      try
+        AssertNotNull('view opens: ' + Err, View);
+        AssertEquals('the .env value reached the view', 1000000,
+          View.MaxContextTokens);
+      finally
+        View.Free;
+      end;
+    finally
+      SetCurrentDir(SavedDir);
+    end;
+  finally
+    F.Free;
+    DeleteFile(IncludeTrailingPathDelimiter(FDir) + '.env');
   end;
 end;
 
