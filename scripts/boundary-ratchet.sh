@@ -27,7 +27,16 @@ set -uo pipefail
 
 cd "$(dirname "$0")/.." || exit 1
 
-APP=src/HildiHarnessApp.pas
+# src/app, not src root: the root split (4e0f56b) moved this unit and the
+# ratchet kept reporting ok (0/4, 0/1, 0/6) while grepping a file that no longer
+# existed. A gate that measures nothing reports green forever - the same failure
+# the ratchet exists to prevent, one level up.
+APP=src/app/HildiHarnessApp.pas
+
+if [ ! -f "$APP" ]; then
+  echo "boundary-ratchet: $APP does not exist - the ratchet is measuring nothing" >&2
+  exit 1
+fi
 
 # Ceilings. Measured at 8090dcc. LOWER THESE as services absorb the calls
 # (card #40); never raise one to make the gate pass - a raise is the exact drift
