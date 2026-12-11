@@ -654,6 +654,18 @@ begin
       else
         Result[High(Result)].Subject.Bucket := abRead;
 
+      { THE LOCATION FACT, so a confined bucket cannot cover an escaping
+        command. OutsideAccesses already simulates cd/pushd through the segment
+        list (a subshell's cd does not leak), so `cd /tmp && touch x` is known
+        to write outside. Any outside access at all means the confined buckets
+        refuse this subject - abWrite must never authorise touching /etc.
+
+        FAIL CLOSED on the unknown: if the classification is not known, the
+        command might do anything anywhere, so it is treated as outside. An
+        opaque command is exactly the case a broad grant must not swallow. }
+      Result[High(Result)].Subject.Outside :=
+        (not Known2) or (Length(OutsideAccesses(Plan, ARoot, ACwd)) > 0);
+
       { File-scope options for the files this command NAMES.
 
         ComputeEffects is positional and authoritative: it knows grep's first

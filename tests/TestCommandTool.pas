@@ -91,6 +91,7 @@ type
     procedure TestAsksNameTheScriptAndItsSpan;
     procedure TestStructuralWordsAreNotCommands;
     procedure TestApprovalAsksPerSegment;
+    procedure TestAskCarriesTheOutsideFact;
     procedure TestSubstitutionIsShownInTheAsk;
     procedure TestWildcardAllowedCatStillAsksAboutThePath;
     procedure TestExactlyApprovedCatDoesNotAskAboutThePath;
@@ -656,6 +657,47 @@ begin
     AssertEquals('negated ref', 'run_command:git', Asks[0].Subject.Ref);
   finally
     Tool.Free;
+  end;
+end;
+
+procedure TCommandToolTest.TestAskCarriesTheOutsideFact;
+var
+  Cfg: TCommandToolConfig;
+  Tool: TCommandTool;
+  Asks: TApprovalAskArray;
+  Root: string;
+begin
+  { The subject must carry whether ANY effect lands outside the workspace, or
+    the confined buckets cannot refuse an escaping command and abWrite silently
+    authorises touching /etc.
+
+    A root is configured here so the inside/outside distinction is real; the
+    default test config has none, which makes everything outside (fail-closed)
+    and would prove nothing. }
+  Root := IncludeTrailingPathDelimiter(GetTempDir) + 'cmdroot';
+  ForceDirectories(Root);
+  Cfg := MakeConfig(0);
+  Cfg.DefaultCwd := Root;
+  Tool := TCommandTool.Create(Cfg, ServiceWith(nil), FExecutor);
+  try
+    { An inside read: not outside, classified read. }
+    Asks := Tool.ApprovalAsks('{"command":"cat f.txt","reason":"r"}');
+    AssertTrue('an ask was produced', Length(Asks) >= 1);
+    AssertFalse('an inside command is not outside', Asks[0].Subject.Outside);
+    AssertEquals('and is classified a read', Ord(abRead),
+      Ord(Asks[0].Subject.Bucket));
+
+    { Inside the root, but the command cd's out first: the WRITE lands in /tmp,
+      so the subject must be outside - this is the case a confined abWrite must
+      refuse. }
+    Asks := Tool.ApprovalAsks(
+      '{"command":"cd /tmp && touch x.txt","reason":"r"}');
+    AssertTrue('an ask was produced', Length(Asks) >= 1);
+    AssertTrue('cd out of the workspace makes it outside',
+      Asks[0].Subject.Outside);
+  finally
+    Tool.Free;
+    RemoveDir(Root);
   end;
 end;
 
