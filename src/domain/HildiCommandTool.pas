@@ -281,8 +281,9 @@ var
   Plan: TCommandPlan;
   I, J: Integer;
   Seg: TCommandSegment;
-  Bin, Ref, PathRef, Op, Rel, FileRef, CmdName: string;
+  Bin, Ref, PathRef, DirRef, Op, Rel, FileRef, CmdName: string;
   CmdArgs: TCommandArgArray;
+  Target: string;
   Access: TPathAccessArray;
   R2, W2: TStringArray;
   Known2: Boolean;
@@ -585,6 +586,28 @@ procedure AddBucketOption(var AAsk: TApprovalAsk; const AKey, ACaption: string;
     Opt.Rule.Ref := Ref;
     Opt.Rule.AnyParams := True;
     Opt.Rule.Directory := ADirectory;
+    SetLength(AAsk.Options, Length(AAsk.Options) + 1);
+    AAsk.Options[High(AAsk.Options)] := Opt;
+  end;
+
+  { A DIRECTORY-ACCESS option: a grant naming a directory, and whether it covers
+    that directory's contents. Distinct from AddDirOption because the subtree
+    flag is the whole point of the three answers - and because it must be part of
+    the rule's identity, which is what migration v26 made it. }
+  procedure AddDirScopeOption(var AAsk: TApprovalAsk; const AKey, ACaption,
+    ADirectory: string; ASubtree: Boolean);
+  var
+    Opt: TApprovalOption;
+  begin
+    Opt := Default(TApprovalOption);
+    Opt.Key := AKey;
+    Opt.Caption := ACaption;
+    Opt.Persists := True;
+    Opt.Rule := DefaultApprovalRule(aeAllow);
+    Opt.Rule.Ref := Ref;
+    Opt.Rule.AnyParams := True;
+    Opt.Rule.Directory := ADirectory;
+    Opt.Rule.ExactDirectory := not ASubtree;
     SetLength(AAsk.Options, Length(AAsk.Options) + 1);
     AAsk.Options[High(AAsk.Options)] := Opt;
   end;
@@ -926,6 +949,69 @@ begin
         ExtractFileDir(Access[J].Resolved));
       AddOption(Result[High(Result)], 'any',
         'always allow any path outside the workspace', True, nil, True);
+    end;
+  end;
+
+  { A DIRECTORY-ACCESS ask: `cd`/`pushd` out of the workspace is a different
+    question from "may I touch this file" - it asks "am I allowed to WORK in
+    this directory?". The three answers are the whole point:
+
+      this directory only      grant the directory itself, not its contents
+      this directory and below grant the subtree
+      its parent and below     widen one level, because "here" is often a leaf
+
+    Once granted, a command whose effects fall in that directory skips this ask
+    and keeps only its file-effect ask: `touch /approved/f.txt` asks once, not
+    twice. }
+  if ARoot <> '' then
+  begin
+    for J := 0 to High(Plan.Segments) do
+    begin
+      if not ((Plan.Segments[J].Executable = 'cd') or
+              (Plan.Segments[J].Executable = 'pushd')) then
+        Continue;
+      if Length(Plan.Segments[J].Arguments) = 0 then
+        Continue;
+      Target := Plan.Segments[J].Arguments[0];
+      { The ABSOLUTE destination. ResolveCommandPath is no use here: it returns
+        the workspace-RELATIVE form, which is '' precisely when the target is
+        outside - i.e. exactly the case this ask exists for. }
+      if Target = '' then
+        Continue;
+      if Target[1] = '~' then
+        Continue;                    { home: outside by definition, show verbatim }
+      if Target[1] = '/' then
+        Resolved := ExpandFileName(Target)
+      else if ACwd <> '' then
+        Resolved := ExpandFileName(IncludeTrailingPathDelimiter(ACwd) + Target)
+      else
+        Resolved := ExpandFileName(IncludeTrailingPathDelimiter(ARoot) + Target);
+      { WorkspaceRelative returns '' when the path is OUTSIDE the root. }
+      if Resolved = '' then
+        Continue;
+      if WorkspaceRelative(ARoot, Resolved) <> '' then
+        Continue;                    { inside: not an access question at all }
+      { Its own ref: a directory-access grant is a different question from a
+        file-effect grant, so the two must not cross-match. }
+      DirRef := 'dir:';
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := Default(TApprovalAsk);
+      Result[High(Result)].Summary :=
+        'work in this directory: ' + Resolved;
+      Result[High(Result)].Subject.Ref := DirRef;
+      Result[High(Result)].Subject.Path := Resolved;
+      SetLength(Result[High(Result)].Subject.Params, 1);
+      Result[High(Result)].Subject.Params[0] := Resolved;
+      StampFocus(Result[High(Result)], J);
+      Ref := DirRef;
+      { The three answers differ only in SCOPE, so each option carries the rule
+        it grants. Narrowest first: a hurried Enter grants least. }
+      AddDirScopeOption(Result[High(Result)], 'dir_only',
+        'allow this directory only', Resolved, False);
+      AddDirScopeOption(Result[High(Result)], 'dir_tree',
+        'allow this directory and below', Resolved, True);
+      AddDirScopeOption(Result[High(Result)], 'dir_parent',
+        'allow its parent and below', ExtractFileDir(Resolved), True);
     end;
   end;
 

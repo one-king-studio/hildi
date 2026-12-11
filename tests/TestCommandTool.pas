@@ -93,6 +93,7 @@ type
     procedure TestApprovalAsksPerSegment;
     procedure TestAskCarriesTheOutsideFact;
     procedure TestOutsideCommandOffersTheAllBucket;
+    procedure TestCdOutsideRaisesADirectoryAccessAsk;
     procedure TestSubstitutionIsShownInTheAsk;
     procedure TestWildcardAllowedCatStillAsksAboutThePath;
     procedure TestExactlyApprovedCatDoesNotAskAboutThePath;
@@ -658,6 +659,64 @@ begin
     AssertEquals('negated ref', 'run_command:git', Asks[0].Subject.Ref);
   finally
     Tool.Free;
+  end;
+end;
+
+procedure TCommandToolTest.TestCdOutsideRaisesADirectoryAccessAsk;
+var
+  Cfg: TCommandToolConfig;
+  Tool: TCommandTool;
+  Asks: TApprovalAskArray;
+  Root, FormDir, TreeDir, ParentDir: string;
+  I, K: Integer;
+  Found: Boolean;
+begin
+  { `cd /outside` asks a DIFFERENT question from "may I touch this file": it asks
+    "am I allowed to work in this directory?". Three answers, narrowest first. }
+  Root := IncludeTrailingPathDelimiter(GetTempDir) + 'cmdroot3';
+  ForceDirectories(Root);
+  Cfg := MakeConfig(0);
+  Cfg.DefaultCwd := Root;
+  Tool := TCommandTool.Create(Cfg, ServiceWith(nil), FExecutor);
+  try
+    Asks := Tool.ApprovalAsks('{"command":"cd /tmp && ls","reason":"r"}');
+
+    Found := False;
+    FormDir := '';
+    TreeDir := '';
+    ParentDir := '';
+    for I := 0 to High(Asks) do
+      if Asks[I].Subject.Ref = 'dir:' then
+      begin
+        Found := True;
+        for K := 0 to High(Asks[I].Options) do
+          if Asks[I].Options[K].Key = 'dir_only' then
+          begin
+            FormDir := Asks[I].Options[K].Rule.Directory;
+            AssertTrue('dir_only grants the directory exactly',
+              Asks[I].Options[K].Rule.ExactDirectory);
+          end
+          else if Asks[I].Options[K].Key = 'dir_tree' then
+          begin
+            TreeDir := Asks[I].Options[K].Rule.Directory;
+            AssertFalse('dir_tree covers the subtree',
+              Asks[I].Options[K].Rule.ExactDirectory);
+          end
+          else if Asks[I].Options[K].Key = 'dir_parent' then
+          begin
+            ParentDir := Asks[I].Options[K].Rule.Directory;
+            AssertFalse('dir_parent covers the subtree',
+              Asks[I].Options[K].Rule.ExactDirectory);
+          end;
+      end;
+
+    AssertTrue('a directory-access ask was raised', Found);
+    AssertEquals('dir_only names the directory', '/tmp', FormDir);
+    AssertEquals('dir_tree names the directory', '/tmp', TreeDir);
+    AssertEquals('dir_parent names its parent', '/', ParentDir);
+  finally
+    Tool.Free;
+    RemoveDir(Root);
   end;
 end;
 

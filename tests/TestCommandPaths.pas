@@ -28,6 +28,7 @@ type
     procedure TestInBoundsArgumentIsSilent;
     procedure TestRedirectTargetIsAnAccess;
     procedure TestCdParentIsAnOutsideAccess;
+    procedure TestCdDotAndDotDotResolveCorrectly;
     procedure TestUnresolvedTokenIsChecked;
     procedure TestOrderAndDedupAreDeterministic;
     procedure TestExpandHome;
@@ -84,6 +85,31 @@ begin
   A := Outside('echo hi > /tmp/out.txt');
   AssertEquals('the redirect target', 1, Length(A));
   AssertEquals('resolved', '/tmp/out.txt', A[0].Resolved);
+end;
+
+procedure TCommandPathsTest.TestCdDotAndDotDotResolveCorrectly;
+var
+  A: TPathAccessArray;
+begin
+  { `.` and `..` are exactly where naive path joining breaks, so pin both.
+
+    `cd .` stays in the workspace: ExpandFileName collapses the dot, so the
+    access resolves to the root itself and is INSIDE - it must not raise an ask. }
+  A := Outside('cd . && ls');
+  AssertEquals('cd . is not an outside access', 0, Length(A));
+
+  { `cd ..` leaves it: the parent of the workspace root is outside. }
+  A := Outside('cd .. && ls');
+  AssertEquals('cd .. is an outside access', 1, Length(A));
+
+  { And `..` in the MIDDLE of a path must be collapsed before containment is
+    judged: `work/../work` is still the workspace, not a literal "work/..". }
+  A := Outside('cat ../work/x.txt');
+  AssertEquals('a .. that returns to the root is not outside', 0, Length(A));
+
+  { A `..` that genuinely escapes is outside. }
+  A := Outside('cat ../../etc/hosts');
+  AssertEquals('a .. that escapes is outside', 1, Length(A));
 end;
 
 procedure TCommandPathsTest.TestCdParentIsAnOutsideAccess;
