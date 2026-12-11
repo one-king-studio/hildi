@@ -1262,6 +1262,11 @@ begin
     if (ARule.Ref = '') and (ARule.Bucket = abNone) then
       Exit(Fail(AError, seInvalidArgument, 'approval ref is required', ''));
     Stmt := TStmt.Create(FDb,
+      { INSERT OR IGNORE is IDEMPOTENCE, not error suppression: re-granting an
+        identical rule is a no-op by design (TestStoreSuppressesDuplicates).
+        It was only dangerous while the UNIQUE key was missing `bucket`, because
+        two DISTINCT bucket grants then looked identical and the second was
+        silently dropped - fixed by migration v25, not by removing the IGNORE. }
       'INSERT OR IGNORE INTO approvals ' +
       '(effect, scope, workspace_id, session_id, ref, params, any_params, ' +
       'directory, extension, bucket, created_at) ' +

@@ -760,8 +760,36 @@ begin
       both on every dialog would be clutter, and offering a bucket the command
       does not need invites granting more than asked. "Allow all reads" is what an
       operator wants on the fifth grep of a session; the granular options remain
-      for when they do not. }
-    case Result[High(Result)].Subject.Bucket of
+      for when they do not.
+
+      THE TIER FOLLOWS THE LOCATION. A confined bucket (abRead/abWrite/
+      abReadWrite) can never match a subject whose effects escape the workspace,
+      so offering it there would hand the operator a grant that silently never
+      applies - they say yes, and are asked again next time. An outside command
+      therefore offers the *All form of the same class, and the caption says so,
+      because "anywhere" is a materially bigger promise than "in here". }
+    if Result[High(Result)].Subject.Outside then
+    begin
+      case Result[High(Result)].Subject.Bucket of
+        abRead:
+          AddBucketOption(Result[High(Result)], 'bucket_read_all',
+            'always allow READS ANYWHERE (any command that only reads)',
+            abReadAll);
+        abWrite:
+          AddBucketOption(Result[High(Result)], 'bucket_write_all',
+            'always allow WRITES ANYWHERE (any command that writes)',
+            abWriteAll);
+        abReadWrite:
+          AddBucketOption(Result[High(Result)], 'bucket_rw_all',
+            'always allow READS AND WRITES ANYWHERE', abReadWriteAll);
+        abOpaque, abNone, abAny, abReadAll, abWriteAll, abReadWriteAll:
+          { Still nothing for an opaque command: unknown effects are a guess,
+            and "anywhere" makes a guess worse, not better. }
+          ;
+      end;
+    end
+    else
+      case Result[High(Result)].Subject.Bucket of
       abRead:
         AddBucketOption(Result[High(Result)], 'bucket_read',
           'always allow READS (any command that only reads)', abRead);

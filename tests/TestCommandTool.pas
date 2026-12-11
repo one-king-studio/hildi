@@ -92,6 +92,7 @@ type
     procedure TestStructuralWordsAreNotCommands;
     procedure TestApprovalAsksPerSegment;
     procedure TestAskCarriesTheOutsideFact;
+    procedure TestOutsideCommandOffersTheAllBucket;
     procedure TestSubstitutionIsShownInTheAsk;
     procedure TestWildcardAllowedCatStillAsksAboutThePath;
     procedure TestExactlyApprovedCatDoesNotAskAboutThePath;
@@ -657,6 +658,68 @@ begin
     AssertEquals('negated ref', 'run_command:git', Asks[0].Subject.Ref);
   finally
     Tool.Free;
+  end;
+end;
+
+procedure TCommandToolTest.TestOutsideCommandOffersTheAllBucket;
+var
+  Cfg: TCommandToolConfig;
+  Tool: TCommandTool;
+  Asks: TApprovalAskArray;
+  Root, InsideKeys, OutsideKeys: string;
+  I: Integer;
+
+  function HasKey(const AAsks: TApprovalAskArray; const AKey: string): Boolean;
+  var
+    A, K: Integer;
+  begin
+    { EVERY ask, not just the first: a multi-segment command produces one ask per
+      segment, and the bucket rides the segment that is classified. }
+    for A := 0 to High(AAsks) do
+      for K := 0 to High(AAsks[A].Options) do
+        if AAsks[A].Options[K].Key = AKey then
+          Exit(True);
+    Result := False;
+  end;
+
+  function AllKeys(const AAsks: TApprovalAskArray): string;
+  var
+    A, K: Integer;
+  begin
+    Result := '';
+    for A := 0 to High(AAsks) do
+      for K := 0 to High(AAsks[A].Options) do
+        Result := Result + AAsks[A].Options[K].Key + ' ';
+  end;
+
+begin
+  { THE TIER MUST FOLLOW THE LOCATION. A confined bucket can never match an
+    outside command, so offering it there hands the operator a grant that
+    silently never applies - they say yes, and are asked again. An outside
+    command offers the *All form instead. }
+  Root := IncludeTrailingPathDelimiter(GetTempDir) + 'cmdroot2';
+  ForceDirectories(Root);
+  Cfg := MakeConfig(0);
+  Cfg.DefaultCwd := Root;
+  Tool := TCommandTool.Create(Cfg, ServiceWith(nil), FExecutor);
+  try
+    { An inside write offers the CONFINED grant and not the anywhere one. }
+    Asks := Tool.ApprovalAsks('{"command":"touch f.txt","reason":"r"}');
+    InsideKeys := AllKeys(Asks);
+    AssertTrue('an inside write offers the confined bucket: ' + InsideKeys,
+      HasKey(Asks, 'bucket_write'));
+    AssertFalse('and NOT the anywhere grant', HasKey(Asks, 'bucket_write_all'));
+
+    { An outside write offers the ANYWHERE grant. }
+    Asks := Tool.ApprovalAsks('{"command":"cd /tmp && touch f.txt","reason":"r"}');
+    OutsideKeys := AllKeys(Asks);
+    AssertTrue('an outside write offers the anywhere bucket: ' + OutsideKeys,
+      HasKey(Asks, 'bucket_write_all'));
+    AssertFalse('and NOT a confined grant that could never match',
+      HasKey(Asks, 'bucket_write'));
+  finally
+    Tool.Free;
+    RemoveDir(Root);
   end;
 end;
 

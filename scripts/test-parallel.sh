@@ -56,7 +56,11 @@ CORES="$( (sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null) || echo 4)"
 JOBS="${HILDI_TEST_JOBS:-$CORES}"
 
 TMPDIR_RUN="$(mktemp -d "${TMPDIR:-/tmp}/hildi-tests.XXXXXX")" || exit 1
-trap 'rm -rf "$TMPDIR_RUN"' EXIT
+# KEEP THE LOGS WHEN A SUITE FAILS. Deleting them unconditionally made an
+# intermittent failure undiagnosable: the summary line reports only
+# "rc=2 failures=0 errors=1" and the per-suite log that says WHY is gone by the
+# time anyone looks. A passing run still cleans up after itself.
+trap 'if [ "${bad:-0}" = "0" ] && [ "${failures:-0}" = "0" ] && [ "${errors:-0}" = "0" ]; then rm -rf "$TMPDIR_RUN"; else echo "test-parallel: logs kept in $TMPDIR_RUN"; fi' EXIT
 
 if [ "$#" -gt 0 ]; then
   printf '%s\n' "$@" > "$TMPDIR_RUN/suites.txt"
