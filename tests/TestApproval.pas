@@ -110,6 +110,7 @@ type
     { A bucket grant must SURVIVE the store. It failed until v18: the rule has no
       ref by design, and the store required one. }
     procedure TestBucketRuleRoundTrips;
+    procedure TestTwoBucketGrantsBothSurvive;
     procedure TestRulesDifferingOnlyByPathCoexist;
     procedure TestApprovalsMigrationRebuildsWithPathColumns;
     procedure TestStoreSuppressesDuplicates;
@@ -940,6 +941,53 @@ begin
     AssertTrue('remove', Src.Remove(Rules[0], E));
     AssertTrue('load empty', Src.Load(Ctx, Rules, E));
     AssertEquals('none', 0, Length(Rules));
+  finally
+    Store.Free;
+  end;
+end;
+
+procedure TApprovalTest.TestTwoBucketGrantsBothSurvive;
+var
+  Store: TSqliteStore;
+  Src: IApprovalStore;
+  Ctx: TApprovalContext;
+  Rules: TApprovalRuleArray;
+  R: TApprovalRule;
+  E: string;
+begin
+  { THE SILENT-LOSS BUG. A bucket rule's identity IS its bucket: it has no ref,
+    and its directory/extension are empty. But the UNIQUE constraint was created
+    in migration v12, before the bucket column existed (v18's ADD COLUMN cannot
+    alter a constraint), so the table still uniques on
+    (effect, scope, workspace_id, session_id, ref, params, any_params,
+    directory, extension) - all IDENTICAL for two different bucket grants.
+    SaveApproval uses INSERT OR IGNORE, so the second was silently discarded: the
+    dialog said "always allow WRITES", nothing was stored, and the operator was
+    asked again next time. That is the reported "some of them aren't saving". }
+  Store := OpenStore;
+  try
+    Src := TStoreApprovalStore.Create(Store);
+    Ctx.WorkspaceId := 7;
+    Ctx.SessionId := 's1';
+
+    R := Default(TApprovalRule);
+    R.Effect := aeAllow;
+    R.Scope := asWorkspace;
+    R.WorkspaceId := 7;
+    R.Ref := '';
+    R.Bucket := abRead;
+    AssertTrue('save the read bucket', Src.Save(R, E));
+
+    R := Default(TApprovalRule);
+    R.Effect := aeAllow;
+    R.Scope := asWorkspace;
+    R.WorkspaceId := 7;
+    R.Ref := '';
+    R.Bucket := abWrite;
+    AssertTrue('save the write bucket', Src.Save(R, E));
+
+    AssertTrue('load', Src.Load(Ctx, Rules, E));
+    AssertEquals('BOTH bucket grants survived', 2, Length(Rules));
   finally
     Store.Free;
   end;

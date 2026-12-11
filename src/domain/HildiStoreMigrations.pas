@@ -37,7 +37,7 @@ implementation
 function DefaultMigrations: TMigrationArray;
 begin
   Result := nil;
-  SetLength(Result, 24);
+  SetLength(Result, 25);
   Result[0].Version := 1;
   Result[0].Name := 'session history';
   Result[0].Statements := [
@@ -604,6 +604,46 @@ begin
       'WHERE list_timeout_ms = 60000',
     'UPDATE mcp_servers SET call_timeout_ms = 0 ' +
       'WHERE call_timeout_ms = 180000'
+  ];
+
+  { v25: rebuild approvals so BUCKET is part of the uniqueness key.
+
+    v12 created the constraint without a bucket column, and v18's
+    ALTER TABLE ADD COLUMN cannot change a constraint. A bucket rule's identity
+    IS its bucket - ref is empty, directory/extension are empty - so two
+    different bucket grants were byte-identical across every constrained column.
+    SaveApproval's INSERT OR IGNORE then discarded the second one SILENTLY: the
+    dialog said "always allow WRITES", nothing was stored, and the operator was
+    asked again. Rebuild rather than ALTER, exactly as v12 did for
+    directory/extension. }
+  Result[24].Version := 25;
+  Result[24].Name := 'approvals unique includes bucket';
+  Result[24].Statements := [
+    'CREATE TABLE approvals_new (' +
+      'id INTEGER PRIMARY KEY AUTOINCREMENT, ' +
+      'effect INTEGER NOT NULL, ' +
+      'scope INTEGER NOT NULL, ' +
+      'workspace_id INTEGER NOT NULL DEFAULT 0, ' +
+      'session_id TEXT NOT NULL DEFAULT '''', ' +
+      'ref TEXT NOT NULL, ' +
+      'params TEXT NOT NULL DEFAULT ''[]'', ' +
+      'any_params INTEGER NOT NULL DEFAULT 0, ' +
+      'directory TEXT NOT NULL DEFAULT '''', ' +
+      'extension TEXT NOT NULL DEFAULT '''', ' +
+      'bucket INTEGER NOT NULL DEFAULT 0, ' +
+      'created_at INTEGER NOT NULL, ' +
+      'UNIQUE (effect, scope, workspace_id, session_id, ref, params, ' +
+      'any_params, directory, extension, bucket))',
+    'INSERT INTO approvals_new ' +
+      '(id, effect, scope, workspace_id, session_id, ref, params, any_params, ' +
+      'directory, extension, bucket, created_at) ' +
+      'SELECT id, effect, scope, workspace_id, session_id, ref, params, ' +
+      'any_params, directory, extension, bucket, created_at FROM approvals',
+    'DROP TABLE approvals',
+    'ALTER TABLE approvals_new RENAME TO approvals',
+    'CREATE INDEX idx_approvals_scope ON approvals (scope, workspace_id, ' +
+      'session_id)',
+    'CREATE INDEX idx_approvals_bucket ON approvals (bucket)'
   ];
 end;
 
