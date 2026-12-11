@@ -87,9 +87,6 @@ type
       const AParameters: string = ''; const AAgentName: string = ''): Int64;
     procedure FinishRequest(ARequestId: Int64; const AOutcome: TRequestOutcome);
     procedure FinishTurn(ATurnId: Int64; const AOutcome: TTurnOutcome);
-    { Drop every message the open turn appended, keeping the turn row. An early
-      cancel leaves no trace. }
-    procedure DropTurnMessages(ATurnId: Int64);
     { Remove the turn row AND everything under it (messages, requests), by
       cascade. Used when a turn is cancelled before it ever became persistable:
       it was never a turn, so it must leave nothing a reader could see. }
@@ -121,7 +118,6 @@ type
       const AParameters: string = ''; const AAgentName: string = ''): Int64;
     procedure FinishRequest(ARequestId: Int64; const AOutcome: TRequestOutcome);
     procedure FinishTurn(ATurnId: Int64; const AOutcome: TTurnOutcome);
-    procedure DropTurnMessages(ATurnId: Int64);
     procedure DiscardTurn(ATurnId: Int64);
   end;
 
@@ -986,11 +982,6 @@ procedure TMemoryConversationStore.FinishTurn(ATurnId: Int64;
   const AOutcome: TTurnOutcome);
 begin
   // no-op
-end;
-
-procedure TMemoryConversationStore.DropTurnMessages(ATurnId: Int64);
-begin
-  SetLength(FItems, FTurnMark);
 end;
 
 procedure TMemoryConversationStore.DiscardTurn(ATurnId: Int64);

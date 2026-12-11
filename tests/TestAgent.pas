@@ -172,7 +172,6 @@ type
       const AParameters: string = ''; const AAgentName: string = ''): Int64;
     procedure FinishRequest(ARequestId: Int64; const AOutcome: TRequestOutcome);
     procedure FinishTurn(ATurnId: Int64; const AOutcome: TTurnOutcome);
-    procedure DropTurnMessages(ATurnId: Int64);
     procedure DiscardTurn(ATurnId: Int64);
     property Appends: Integer read FAppends;
   end;
@@ -228,7 +227,6 @@ type
       const AParameters: string = ''; const AAgentName: string = ''): Int64;
     procedure FinishRequest(ARequestId: Int64; const AOutcome: TRequestOutcome);
     procedure FinishTurn(ATurnId: Int64; const AOutcome: TTurnOutcome);
-    procedure DropTurnMessages(ATurnId: Int64);
     procedure DiscardTurn(ATurnId: Int64);
   end;
 
@@ -734,11 +732,6 @@ begin
   FInner.FinishTurn(ATurnId, AOutcome);
 end;
 
-procedure TCountingStore.DropTurnMessages(ATurnId: Int64);
-begin
-  FInner.DropTurnMessages(ATurnId);
-end;
-
 procedure TCountingStore.DiscardTurn(ATurnId: Int64);
 begin
   FInner.DiscardTurn(ATurnId);
@@ -846,11 +839,6 @@ procedure TRecordingStore.FinishTurn(ATurnId: Int64;
 begin
   Inc(FinishTurns);
   LastTurnStatus := AOutcome.Status;
-end;
-
-procedure TRecordingStore.DropTurnMessages(ATurnId: Int64);
-begin
-  FInner.DropTurnMessages(ATurnId);
 end;
 
 procedure TRecordingStore.DiscardTurn(ATurnId: Int64);
