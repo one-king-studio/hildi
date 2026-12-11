@@ -759,9 +759,11 @@ begin
       abReadWrite:
         AddBucketOption(Result[High(Result)], 'bucket_rw',
           'always allow READS AND WRITES', abReadWrite);
-      abOpaque, abNone, abAny:
-        { No bucket: an opaque command has no known class, so a coarse grant
-          would be a guess. }
+      abOpaque, abNone, abAny, abReadAll, abWriteAll, abReadWriteAll:
+        { No bucket option: an opaque command has no known class, so a coarse
+          grant would be a guess; and the *All forms are GRANT-ONLY - a subject
+          is always classified into the confined class, so they never appear
+          here. }
         ;
     end;
     { Risk order, not append order: `once` first, the broadest grants last. The

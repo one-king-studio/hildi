@@ -122,6 +122,9 @@ type
     procedure TestBucketReadGrantCoversAReadCommand;
     procedure TestBucketNeverCoversAnUnknownEffect;
     procedure TestBucketAnyCoversEverythingKnown;
+    procedure TestConfinedBucketRefusesAnOutsideSubject;
+    procedure TestAllBucketCoversWhereverItReaches;
+    procedure TestAllBucketAlsoCoversItsConfinedClass;
     procedure TestBucketWriteGrantDoesNotCoverARead;
     procedure TestBucketRuleIgnoresRef;
   protected
@@ -434,6 +437,84 @@ begin
   S := Subject('run_command:whatever', []);
   S.Bucket := abNone;
   AssertEquals('unknown is never covered', Ord(adAsk), Ord(Decide([R], S)));
+end;
+
+procedure TApprovalTest.TestConfinedBucketRefusesAnOutsideSubject;
+var
+  R: TApprovalRule;
+  S: TApprovalSubject;
+  B: TApprovalBucket;
+begin
+  { THE WHOLE POINT OF THE TWO TIERS. abRead/abWrite/abReadWrite are promises
+    about the WORKSPACE: "the agent may change things here". They must never
+    cover a subject whose effects escape the root, however well the class
+    matches - otherwise "always allow WRITES" silently authorises writing to
+    /etc. The escaping subject needs the *All grant. }
+  for B := abRead to abReadWrite do
+  begin
+    R := Default(TApprovalRule);
+    R.Effect := aeAllow;
+    R.Bucket := B;
+
+    S := Subject('run_command:x', []);
+    S.Bucket := B;
+    S.Outside := False;
+    AssertEquals('confined bucket ' + IntToStr(Ord(B)) + ' covers an inside subject',
+      Ord(adAllow), Ord(Decide([R], S)));
+
+    S.Outside := True;
+    AssertEquals('and REFUSES an outside subject',
+      Ord(adAsk), Ord(Decide([R], S)));
+  end;
+end;
+
+procedure TApprovalTest.TestAllBucketCoversWhereverItReaches;
+var
+  R: TApprovalRule;
+  S: TApprovalSubject;
+  Pair: array[0..2] of TApprovalBucket;
+  I: Integer;
+begin
+  { The YOLO tier: same classes, no location limit. }
+  Pair[0] := abReadAll;
+  Pair[1] := abWriteAll;
+  Pair[2] := abReadWriteAll;
+  for I := 0 to High(Pair) do
+  begin
+    R := Default(TApprovalRule);
+    R.Effect := aeAllow;
+    R.Bucket := Pair[I];
+
+    { Covers its own class, outside the workspace. Each *All maps to the
+      confined class of the same name. }
+    S := Subject('run_command:x', []);
+    case Pair[I] of
+      abReadAll: S.Bucket := abRead;
+      abWriteAll: S.Bucket := abWrite;
+    else
+      S.Bucket := abReadWrite;
+    end;
+    S.Outside := True;
+    AssertEquals('*All covers its class outside',
+      Ord(adAllow), Ord(Decide([R], S)));
+  end;
+end;
+
+procedure TApprovalTest.TestAllBucketAlsoCoversItsConfinedClass;
+var
+  R: TApprovalRule;
+  S: TApprovalSubject;
+begin
+  { A broader promise satisfies the narrower need: abWriteAll covers a write
+    inside the workspace too. }
+  R := Default(TApprovalRule);
+  R.Effect := aeAllow;
+  R.Bucket := abWriteAll;
+  S := Subject('run_command:x', []);
+  S.Bucket := abWrite;
+  S.Outside := False;
+  AssertEquals('abWriteAll covers a confined write', Ord(adAllow),
+    Ord(Decide([R], S)));
 end;
 
 procedure TApprovalTest.TestBucketAnyCoversEverythingKnown;

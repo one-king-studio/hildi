@@ -30,8 +30,22 @@ type
     thinks a command does.
 
     abPure is deliberately NOT a bucket option: a pure command has no effects, so
-    it never asks and a grant for it would be meaningless. }
-  TApprovalBucket = (abNone, abRead, abWrite, abReadWrite, abOpaque, abAny);
+    it never asks and a grant for it would be meaningless.
+
+    TWO TIERS, and the distinction is what a grant promises:
+
+      abRead/abWrite/abReadWrite           confined to the WORKSPACE. A grant
+                                           says "the agent may change things
+                                           here", never "anywhere".
+      abReadAll/abWriteAll/abReadWriteAll  the same classes with NO location
+                                           limit - the YOLO tier. A subject is
+                                           only covered by these when it is
+                                           genuinely unconfined.
+
+    Appended last: the bucket is persisted as an INTEGER, so stored ordinals
+    must not shift. }
+  TApprovalBucket = (abNone, abRead, abWrite, abReadWrite, abOpaque, abAny,
+    abReadAll, abWriteAll, abReadWriteAll);
 
   TApprovalParams = array of string;
 
@@ -69,6 +83,12 @@ type
       the producer does not know - and abNone is NEVER covered by a bucket grant,
       so an unknown effect can never be silently authorised by a broad one. }
     Bucket: TApprovalBucket;
+    { True when ANY effect of this operation lands outside the workspace root.
+      The confined buckets (abRead/abWrite/abReadWrite) refuse such a subject;
+      only the *All buckets cover it. The producer computes it (the command tool
+      from its AST, with cd simulated) because only it knows where effects land.
+      A producer that cannot tell MUST set this True - fail closed. }
+    Outside: Boolean;
   end;
 
   TApprovalOption = record
@@ -251,16 +271,55 @@ begin
   Result := True;
 end;
 
-function BucketCovers(AGrant, ASubject: TApprovalBucket): Boolean;
+{ The confined grant for a class, or abNone when the class has no confined
+  form (abOpaque, abAny). Hoisted to module level: this unit compiles in delphi
+  mode, which has no nested subprograms, so this cannot live inside BucketCovers. }
+function ConfinedForm(ABucket: TApprovalBucket): TApprovalBucket;
 begin
-  { abAny is the explicit "everything" bucket. abNone on the SUBJECT means the
-    producer does not know the effect class - which must NEVER be covered, or an
-    unknown operation would be silently authorised by a broad grant. }
+  case ABucket of
+    abReadAll: Result := abRead;
+    abWriteAll: Result := abWrite;
+    abReadWriteAll: Result := abReadWrite;
+  else
+    Result := ABucket;
+  end;
+end;
+
+function BucketCovers(AGrant, ASubject: TApprovalBucket;
+  ASubjectOutside: Boolean): Boolean;
+begin
+  { abNone on the SUBJECT means the producer does not know the effect class -
+    which must NEVER be covered, or an unknown operation would be silently
+    authorised by a broad grant. }
   if ASubject = abNone then
     Exit(False);
-  if AGrant = abAny then
+  if AGrant = abNone then
+    Exit(False);
+
+  { THE LOCATION RULE. abRead/abWrite/abReadWrite are WORKSPACE-CONFINED: they
+    cover a subject only when every effect it has lands inside the root. The
+    *All forms are the same classes with no location limit - the YOLO tier - and
+    cover the subject wherever it reaches. A grant whose class does not match is
+    not rescued by the location rule either way. }
+  if AGrant = ASubject then
+  begin
+    { A confined grant, or the *All form of the same class. A confined grant
+      never covers an escaping subject; the *All form always does. }
+    if (AGrant = abRead) or (AGrant = abWrite) or (AGrant = abReadWrite) then
+      Exit(not ASubjectOutside);
+    Result := True;
+    Exit;
+  end;
+
+  { An *All grant also covers its own confined class - the classes are the same,
+    the location promise is merely stronger. }
+  if ConfinedForm(AGrant) = ASubject then
     Exit(True);
-  Result := AGrant = ASubject;
+
+  { abAny is the legacy "everything" bucket. No UI produces it; it is kept so a
+    stored rule keeps its meaning, and it covers any known class confined OR
+    not. }
+  Result := AGrant = abAny;
 end;
 
 function ApprovalMatches(const ARule: TApprovalRule;
@@ -269,7 +328,7 @@ begin
   { A bucket rule is coarse by design: it ignores Ref and Params and matches on
     the effect class alone, so one grant covers a whole kind of work. }
   if ARule.Bucket <> abNone then
-    Exit(BucketCovers(ARule.Bucket, ASubject.Bucket));
+    Exit(BucketCovers(ARule.Bucket, ASubject.Bucket, ASubject.Outside));
   if (ARule.Ref = '') or (ARule.Ref <> ASubject.Ref) then
     Exit(False);
   if ARule.AnyParams then
