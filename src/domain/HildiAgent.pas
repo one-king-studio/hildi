@@ -532,6 +532,11 @@ const
     It is persisted: the assistant message naming the call already is, and an
     unanswered tool_calls message is rejected by every provider. }
   CancelledResult = 'cancelled: the operator interrupted before this ran.';
+  { The paired result for a call whose round was superseded by a queued prompt:
+    the model never got to run it, and the turn is closing so it never will. }
+  SupersededToolNotice =
+    'not run: the operator sent a new message, so this turn ended. ' +
+    'Resubmit it if it is still needed.';
   BuiltinGetSystemTimeName = 'get_system_time';
   ToolReasonParamName = 'reason';
   { The reason becomes a block title, so keep it a short label; the schema
@@ -2210,13 +2215,30 @@ begin
       inject the queued prompts instead, so the model reconsiders with the
       new context. Those calls were neither run nor answered, so they are
       given back - the model was told to reconsider, not to stop. }
+    { A QUEUED PROMPT CLOSES THE TURN. It no longer pre-empts the tool round,
+      which silently threw away the model's calls without answering them. The
+      calls are answered with a notice (so the ledger stays valid), the response
+      is committed, the turn closes, and the queued text opens a NEW turn - which
+      is more reactive: the operator does not wait for the round to finish before
+      their message is seen. A batch is never broken part-way. }
     if FPromptQueue.Pending then
     begin
-      Dec(ToolCalls, BatchCalls);
+      CommitResponse(Pending);
+      Committed := True;
+      InterceptToolCalls(ChatResult.Message.ToolCalls, SupersededToolNotice,
+        AEvents);
+      TurnOutcome := Default(TTurnOutcome);
+      TurnOutcome.Status := tsCompleted;
+      TurnOutcome.FinishReason := ChatResult.RawFinishReason;
+      FStore.FinishTurn(TurnId, TurnOutcome);
+      if Assigned(FOnTurnFinished) then
+        FOnTurnFinished(TurnId);
+      TurnId := FStore.BeginTurn;
+      Committed := False;
+      ToolCalls := 0;
       DrainQueued(AEvents);
       Continue;
-    end;
-    CommitResponse(Pending);
+    end;    CommitResponse(Pending);
     Committed := True;
     { THE BUDGET GATE IS THE ROUND'S START, not its end. A round that BEGAN
       under the ceiling runs to completion even if its batch crosses the

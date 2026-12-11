@@ -2009,13 +2009,26 @@ begin
   FFake.AddResponse([TextDelta('ok'), FinishFrame('stop'), DoneFrame]);
   AssertTrue('send ok', FLoop.Send('go', nil, Answer, Err));
 
-  { The tool call was dropped, not run. }
+  { The tool call was ANSWERED, not run and not silently dropped: the turn closed
+    so its calls can never run, but the ledger must stay provider-valid. }
   Msgs := Rec.Messages;
   SawTool := False;
   for I := 0 to High(Msgs) do
     if Msgs[I].Role = crTool then
+    begin
       SawTool := True;
-  AssertFalse('the tool call was dropped', SawTool);
+      AssertTrue('the call was answered as superseded, not run',
+        Pos('not run', Msgs[I].Content) > 0);
+      AssertFalse('and marked failed', Msgs[I].ToolOk);
+    end;
+  AssertTrue('every call got a paired result', SawTool);
+  { The turn CLOSED and a new one opened: that is the reactivity the operator
+    asked for, and it is why the queued text is seen without waiting for a
+    whole extra round. }
+  AssertEquals('two turns were opened', 2, Rec.BeginTurns);
+  { TWO turns finish: the superseded one closes when the queue lands, and the new
+    one then completes normally on the fake's stop. }
+  AssertEquals('both turns closed', 2, Rec.FinishTurns);
   { The queued prompt reached the second request. }
   AssertTrue('the queued prompt reached the payload',
     Pos('more context', FFake.LastBody) > 0);
