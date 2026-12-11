@@ -116,6 +116,8 @@ type
     procedure TestRulesDifferingOnlyByPathCoexist;
     procedure TestApprovalsMigrationRebuildsWithPathColumns;
     procedure TestStoreSuppressesDuplicates;
+    procedure TestSkipApprovalsAllowsWithoutPrompting;
+    procedure TestSkipApprovalsStillHonoursADeny;
     procedure TestStoreFiltersByContext;
     procedure TestChildResolvesAgainstRootScope;
     procedure TestGrantForOneChildAppliesToSibling;
@@ -1278,6 +1280,84 @@ begin
       Subject('run_command:cat', ['test'])));
   finally
     Store.Free;
+  end;
+end;
+
+procedure TApprovalTest.TestSkipApprovalsAllowsWithoutPrompting;
+var
+  Store: IApprovalStore;
+  Prompt: TFakePrompt;
+  Svc: TApprovalService;
+  Ctx: TApprovalContext;
+  Asks: TApprovalAskArray;
+  Res: TApprovalBatchResult;
+begin
+  { YOLO: every subject allows, and the prompt is never reached. This is the
+    mode the flag enables; without it the same ask would prompt. }
+  Store := TMemoryApprovalStore.Create;
+  Prompt := TFakePrompt.Create;
+  try
+    Ctx.WorkspaceId := 1;
+    Ctx.SessionId := 's1';
+    Svc := TApprovalService.Create(Store, Prompt.Prompt, Ctx, True);
+    try
+      Asks := nil;
+      SetLength(Asks, 1);
+      Asks[0] := Default(TApprovalAsk);
+      Asks[0].Summary := 'rm -rf /etc';
+      Asks[0].Subject := Subject('run_command:rm', ['-rf', '/etc']);
+      AssertTrue('resolved', Svc.Resolve(Asks, Res));
+      AssertTrue('allowed', Res.Allowed);
+      AssertFalse('not denied', Res.Denied);
+      AssertEquals('the prompt was never reached', 0, Prompt.Calls);
+    finally
+      Svc.Free;
+    end;
+  finally
+    Prompt.Free;
+  end;
+end;
+
+procedure TApprovalTest.TestSkipApprovalsStillHonoursADeny;
+var
+  Store: IApprovalStore;
+  Prompt: TFakePrompt;
+  Svc: TApprovalService;
+  Ctx: TApprovalContext;
+  Asks: TApprovalAskArray;
+  Res: TApprovalBatchResult;
+  R: TApprovalRule;
+  E: string;
+begin
+  { Bypass skips ASKING, not REFUSING. An explicit deny recorded earlier is an
+    operator decision that turning prompts off must not silently reverse. }
+  Store := TMemoryApprovalStore.Create;
+  Prompt := TFakePrompt.Create;
+  try
+    R := Default(TApprovalRule);
+    R.Effect := aeDeny;
+    R.Scope := asGlobal;
+    R.Ref := 'run_command:rm';
+    R.AnyParams := True;
+    AssertTrue('the deny is stored', Store.Save(R, E));
+
+    Ctx.WorkspaceId := 1;
+    Ctx.SessionId := 's1';
+    Svc := TApprovalService.Create(Store, Prompt.Prompt, Ctx, True);
+    try
+      Asks := nil;
+      SetLength(Asks, 1);
+      Asks[0] := Default(TApprovalAsk);
+      Asks[0].Summary := 'rm -rf /etc';
+      Asks[0].Subject := Subject('run_command:rm', ['-rf', '/etc']);
+      AssertTrue('resolved', Svc.Resolve(Asks, Res));
+      AssertTrue('denied despite YOLO', Res.Denied);
+      AssertEquals('still no prompt', 0, Prompt.Calls);
+    finally
+      Svc.Free;
+    end;
+  finally
+    Prompt.Free;
   end;
 end;
 

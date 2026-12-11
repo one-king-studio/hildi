@@ -31,6 +31,8 @@ type
     procedure TestLongFlagsWithEquals;
     procedure TestHelpFlag;
     procedure TestUnknownOptionRaises;
+    procedure TestSkipApprovalsRequiresLiteralYes;
+    procedure TestSkipApprovalsAcceptsLiteralYes;
     procedure TestMissingValueRaises;
   end;
 
@@ -227,6 +229,31 @@ var
 begin
   O := ParseCLIOptions(['-h']);
   AssertTrue('help', O.Help);
+end;
+
+procedure TCLITest.TestSkipApprovalsRequiresLiteralYes;
+var
+  O: TCLIOptions;
+begin
+  { THE SAFETY PROPERTIES. Not a boolean: every near-miss must be an error, not
+    a silent enable. An operator cannot turn approvals off with `=true`, `=1`,
+    `=YES`, `=y`, or a bare flag - they type the word that means consent. }
+  AssertTrue('bare flag is an error', Raises(['--dangerously-skip-approvals']));
+  AssertTrue('=true is an error', Raises(['--dangerously-skip-approvals=true']));
+  AssertTrue('=1 is an error', Raises(['--dangerously-skip-approvals=1']));
+  AssertTrue('=YES is an error (case matters)', Raises(['--dangerously-skip-approvals=YES']));
+  AssertTrue('=y is an error', Raises(['--dangerously-skip-approvals=y']));
+  { And nothing above silently enabled it. }
+  O := ParseCLIOptions([]);
+  AssertFalse('off by default', O.SkipApprovals);
+end;
+
+procedure TCLITest.TestSkipApprovalsAcceptsLiteralYes;
+var
+  O: TCLIOptions;
+begin
+  O := ParseCLIOptions(['--dangerously-skip-approvals=yes']);
+  AssertTrue('the literal yes enables it', O.SkipApprovals);
 end;
 
 procedure TCLITest.TestUnknownOptionRaises;

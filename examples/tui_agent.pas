@@ -216,6 +216,13 @@ begin
     Halt(0);
   end;
 
+  { ANNOUNCE YOLO MODE. The operator may have left the flag in a shell script,
+    so a run with approvals disabled must never look like a normal one. stderr,
+    so --once output stays pipeable. }
+  if Opts.SkipApprovals then
+    WriteLn(StdErr, 'WARNING: approvals are DISABLED ' +
+      '(--dangerously-skip-approvals=yes). Every tool call runs unaided.');
+
   StorePath := DefaultStorePath;
 
   { The TUI process only needs the store/workspace/session handle; the runtime
@@ -229,6 +236,7 @@ begin
   Cfg.Model := Opts.Model;
   Cfg.Endpoint := Opts.Endpoint;
   Cfg.LazySession := (Opts.Session = '') and (not Opts.ContinueSession);
+  Cfg.SkipApprovals := Opts.SkipApprovals;
 
   Session := TSessionView.Open(Cfg, Err);
   if Session = nil then

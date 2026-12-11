@@ -229,6 +229,11 @@ type
     FStore: IApprovalStore;
     FPrompt: TApprovalPrompt;
     FContext: TApprovalContext;
+    { YOLO mode: resolve every subject adAllow without reading rules, writing
+      rules, or prompting. Fixed at construction, so a running service can never
+      drift into or out of it. A DENY rule still wins: bypass skips ASKING, not
+      refusing. }
+    FSkipApprovals: Boolean;
     FDecisionLock: TCriticalSection;
     FPromptLock: TCriticalSection;
     { The rule snapshot. Guarded by FDecisionLock for every read and write; a
@@ -246,7 +251,7 @@ type
       const ASubject: TApprovalSubject): Boolean;
   public
     constructor Create(AStore: IApprovalStore; APrompt: TApprovalPrompt;
-      const AContext: TApprovalContext);
+      const AContext: TApprovalContext; ASkipApprovals: Boolean = False);
     destructor Destroy; override;
     function Resolve(const AAsks: TApprovalAskArray;
       out AResult: TApprovalBatchResult): Boolean;
@@ -588,12 +593,14 @@ end;
 { --- TApprovalService ---------------------------------------------------- }
 
 constructor TApprovalService.Create(AStore: IApprovalStore;
-  APrompt: TApprovalPrompt; const AContext: TApprovalContext);
+  APrompt: TApprovalPrompt; const AContext: TApprovalContext;
+  ASkipApprovals: Boolean);
 begin
   inherited Create;
   FStore := AStore;
   FPrompt := APrompt;
   FContext := AContext;
+  FSkipApprovals := ASkipApprovals;
   FDecisionLock := TCriticalSection.Create;
   FPromptLock := TCriticalSection.Create;
   FRules := nil;
@@ -639,6 +646,34 @@ var
   Sorted: TApprovalAsk;
 begin
   AResult := Default(TApprovalBatchResult);
+
+  { YOLO MODE. Allow everything without reading the store, writing a rule, or
+    prompting. Deliberately BEFORE the nil-store check: with approvals skipped
+    there is nothing to consult, so a store-less session works too.
+
+    A DENY rule still wins - but that needs the rules, so the deny scan below is
+    the one thing this mode does not skip. Bypass skips ASKING, not REFUSING: an
+    operator who explicitly denied something earlier did not un-deny it by
+    turning prompts off. }
+  if FSkipApprovals and (AAsks <> nil) then
+  begin
+    FDecisionLock.Acquire;
+    try
+      FStore.Load(FContext, FRules, LoadErr);
+    finally
+      FDecisionLock.Release;
+    end;
+    for I := 0 to High(AAsks) do
+      if Decide(FRules, AAsks[I].Subject) = adDeny then
+      begin
+        AResult.Denied := True;
+        AResult.Reason := 'denied by policy: ' + AAsks[I].Summary;
+        Exit(True);
+      end;
+    AResult.Allowed := True;
+    Exit(True);
+  end;
+
   if FStore = nil then
   begin
     AResult.Denied := True;

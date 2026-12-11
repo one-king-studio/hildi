@@ -1902,7 +1902,7 @@ begin
   else
     ApprovalCtx.SessionId := FView.SessionId;
   ApprovalService := TApprovalService.Create(ApprovalStore, FGate.Prompt,
-    ApprovalCtx);
+    ApprovalCtx, AConfig.SkipApprovals);
   FApprovalService := ApprovalService;
   ToolConfig := Default(TCommandToolConfig);
   ToolConfig.Shell := DefaultShellProfile;

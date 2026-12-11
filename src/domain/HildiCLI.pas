@@ -31,6 +31,9 @@ type
     Reasoning: TTriState;        // tsDefault => on for interactive, off for once
     MaxTokensPerSecond: Integer;
     ColorMode: TTriState;
+    { --dangerously-skip-approvals=yes. No short form and no boolean coercion:
+      the operator types the word. See Yolo_Mode_v1.SPEC.md. }
+    SkipApprovals: Boolean;
     Help: Boolean;
   end;
 
@@ -137,6 +140,18 @@ begin
     end
     else if Key = '--drive' then
       Result.AttachDrive := True
+    else if Key = '--dangerously-skip-approvals' then
+    begin
+      { LITERALLY "yes". Not a boolean, not a shortcut, no bare form. The
+        operator types the word that means consent, so it cannot be enabled by
+        muscle memory or by a script that appends a flag it thinks is boolean.
+        Every other value is an error that names the accepted one. }
+      if Inline <> 'yes' then
+        raise ECLIError.Create(
+          '--dangerously-skip-approvals requires literally "yes" ' +
+          '(e.g. --dangerously-skip-approvals=yes)');
+      Result.SkipApprovals := True;
+    end
     else if (Key = '-c') or (Key = '--continue') then
       Result.ContinueSession := True
     else if Key = '--tail' then
@@ -216,6 +231,15 @@ begin
     '      --drive         with --attach, attach as the driver and prompt' +
     LineEnding +
     '  -h, --help          show this help' + LineEnding +
+    LineEnding +
+    'DANGEROUS' + LineEnding +
+    '      --dangerously-skip-approvals=yes' + LineEnding +
+    '                      run with NO approval prompts. Disables a safety' +
+    LineEnding +
+    '                      mechanism: every tool call runs unaided. Requires' +
+    LineEnding +
+    '                      the literal value "yes"; there is no short form.' +
+    LineEnding +
     LineEnding +
     'Environment: HILDI_LLM_ENDPOINT, HILDI_LLM_MODEL,' +
     LineEnding +
