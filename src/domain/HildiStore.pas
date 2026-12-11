@@ -1208,7 +1208,7 @@ begin
       Exit(False);
     Stmt := TStmt.Create(FDb,
       'SELECT effect, scope, workspace_id, session_id, ref, params, ' +
-      'any_params, directory, extension, bucket FROM approvals ' +
+      'any_params, directory, extension, exact_directory, bucket FROM approvals ' +
       'WHERE scope = 0 OR (scope = 1 AND workspace_id = ?) ' +
       'OR (scope = 2 AND session_id = ? AND ? <> '''')');
     try
@@ -1230,7 +1230,8 @@ begin
         Rule.AnyParams := Stmt.ColInt(6) <> 0;
         Rule.Directory := Stmt.ColText(7);
         Rule.Extension := Stmt.ColText(8);
-        Rule.Bucket := TApprovalBucket(Stmt.ColInt(9));
+        Rule.ExactDirectory := Stmt.ColInt(9) <> 0;
+        Rule.Bucket := TApprovalBucket(Stmt.ColInt(10));
         SetLength(ARules, N + 1);
         ARules[N] := Rule;
         Inc(N);
@@ -1269,8 +1270,8 @@ begin
         silently dropped - fixed by migration v25, not by removing the IGNORE. }
       'INSERT OR IGNORE INTO approvals ' +
       '(effect, scope, workspace_id, session_id, ref, params, any_params, ' +
-      'directory, extension, bucket, created_at) ' +
-      'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+      'directory, extension, exact_directory, bucket, created_at) ' +
+      'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
     try
       if not Stmt.Valid then
         Exit(Fail(AError, seError, 'could not save approval', DbErrorText));
@@ -1283,8 +1284,9 @@ begin
       Stmt.BindInt(7, Ord(ARule.AnyParams));
       Stmt.BindText(8, ARule.Directory);
       Stmt.BindText(9, ARule.Extension);
-      Stmt.BindInt(10, Ord(ARule.Bucket));
-      Stmt.BindInt64(11, NowMs);
+      Stmt.BindInt(10, Ord(ARule.ExactDirectory));
+      Stmt.BindInt(11, Ord(ARule.Bucket));
+      Stmt.BindInt64(12, NowMs);
       if Stmt.Step <> SQLITE_DONE then
         Exit(Fail(AError, seError, 'could not save approval', DbErrorText));
     finally
@@ -1309,7 +1311,8 @@ begin
     Stmt := TStmt.Create(FDb,
       'DELETE FROM approvals WHERE effect = ? AND scope = ? AND ' +
       'workspace_id = ? AND session_id = ? AND ref = ? AND params = ? AND ' +
-      'any_params = ? AND directory = ? AND extension = ? AND bucket = ?');
+      'any_params = ? AND directory = ? AND extension = ? AND ' +
+      'exact_directory = ? AND bucket = ?');
     try
       if not Stmt.Valid then
         Exit(Fail(AError, seError, 'could not remove approval', DbErrorText));
@@ -1322,7 +1325,8 @@ begin
       Stmt.BindInt(7, Ord(ARule.AnyParams));
       Stmt.BindText(8, ARule.Directory);
       Stmt.BindText(9, ARule.Extension);
-      Stmt.BindInt(10, Ord(ARule.Bucket));
+      Stmt.BindInt(10, Ord(ARule.ExactDirectory));
+      Stmt.BindInt(11, Ord(ARule.Bucket));
       if Stmt.Step <> SQLITE_DONE then
         Exit(Fail(AError, seError, 'could not remove approval', DbErrorText));
     finally

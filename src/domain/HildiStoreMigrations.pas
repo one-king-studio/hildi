@@ -37,7 +37,7 @@ implementation
 function DefaultMigrations: TMigrationArray;
 begin
   Result := nil;
-  SetLength(Result, 25);
+  SetLength(Result, 26);
   Result[0].Version := 1;
   Result[0].Name := 'session history';
   Result[0].Statements := [
@@ -639,6 +639,46 @@ begin
       'directory, extension, bucket, created_at) ' +
       'SELECT id, effect, scope, workspace_id, session_id, ref, params, ' +
       'any_params, directory, extension, bucket, created_at FROM approvals',
+    'DROP TABLE approvals',
+    'ALTER TABLE approvals_new RENAME TO approvals',
+    'CREATE INDEX idx_approvals_scope ON approvals (scope, workspace_id, ' +
+      'session_id)',
+    'CREATE INDEX idx_approvals_bucket ON approvals (bucket)'
+  ];
+
+  { v26: exact-directory grants.
+
+    A directory grant has always covered the SUBTREE. The directory-access ask
+    needs "this directory only" as a distinct answer, and that difference is part
+    of a rule's IDENTITY - the same directory granted exactly and granted as a
+    subtree are two different grants. So this is a REBUILD, not an ADD COLUMN:
+    the column must be in the UNIQUE key, or the second of the two would be
+    silently discarded by INSERT OR IGNORE, which is exactly the bucket bug
+    (v25) again, one column over. }
+  Result[25].Version := 26;
+  Result[25].Name := 'approvals exact-directory grants';
+  Result[25].Statements := [
+    'CREATE TABLE approvals_new (' +
+      'id INTEGER PRIMARY KEY AUTOINCREMENT, ' +
+      'effect INTEGER NOT NULL, ' +
+      'scope INTEGER NOT NULL, ' +
+      'workspace_id INTEGER NOT NULL DEFAULT 0, ' +
+      'session_id TEXT NOT NULL DEFAULT '''', ' +
+      'ref TEXT NOT NULL, ' +
+      'params TEXT NOT NULL DEFAULT ''[]'', ' +
+      'any_params INTEGER NOT NULL DEFAULT 0, ' +
+      'directory TEXT NOT NULL DEFAULT '''', ' +
+      'extension TEXT NOT NULL DEFAULT '''', ' +
+      'exact_directory INTEGER NOT NULL DEFAULT 0, ' +
+      'bucket INTEGER NOT NULL DEFAULT 0, ' +
+      'created_at INTEGER NOT NULL, ' +
+      'UNIQUE (effect, scope, workspace_id, session_id, ref, params, ' +
+      'any_params, directory, extension, exact_directory, bucket))',
+    'INSERT INTO approvals_new ' +
+      '(id, effect, scope, workspace_id, session_id, ref, params, any_params, ' +
+      'directory, extension, exact_directory, bucket, created_at) ' +
+      'SELECT id, effect, scope, workspace_id, session_id, ref, params, ' +
+      'any_params, directory, extension, 0, bucket, created_at FROM approvals',
     'DROP TABLE approvals',
     'ALTER TABLE approvals_new RENAME TO approvals',
     'CREATE INDEX idx_approvals_scope ON approvals (scope, workspace_id, ' +

@@ -110,6 +110,8 @@ type
     { A bucket grant must SURVIVE the store. It failed until v18: the rule has no
       ref by design, and the store required one. }
     procedure TestBucketRuleRoundTrips;
+    procedure TestExactDirectoryGrantDoesNotCoverTheSubtree;
+    procedure TestExactAndSubtreeGrantsBothSurvive;
     procedure TestTwoBucketGrantsBothSurvive;
     procedure TestRulesDifferingOnlyByPathCoexist;
     procedure TestApprovalsMigrationRebuildsWithPathColumns;
@@ -1069,6 +1071,86 @@ begin
 
     AssertTrue('load', Src.Load(Ctx, Rules, E));
     AssertEquals('BOTH bucket grants survived', 2, Length(Rules));
+  finally
+    Store.Free;
+  end;
+end;
+
+procedure TApprovalTest.TestExactDirectoryGrantDoesNotCoverTheSubtree;
+var
+  R: TApprovalRule;
+  S: TApprovalSubject;
+begin
+  { "This directory only" is a materially different promise from "this
+    directory and below": the exact grant must not authorise what lives INSIDE
+    the directory it names. }
+  R := Default(TApprovalRule);
+  R.Effect := aeAllow;
+  R.Ref := 'file:read';          // a path rule still carries the tool's ref
+  R.Directory := 'tmp/work';
+  R.ExactDirectory := True;
+  R.AnyParams := True;           // path rule: the directory IS the identity
+
+  S := Subject('file:read', ['x']);
+  S.Path := 'tmp/work';
+  AssertEquals('covers the directory itself', Ord(adAllow),
+    Ord(Decide([R], S)));
+
+  S.Path := 'tmp/work/file.txt';
+  AssertEquals('but NOT what is inside it', Ord(adAsk), Ord(Decide([R], S)));
+
+  { The default (subtree) still covers both. }
+  R.ExactDirectory := False;
+  S.Path := 'tmp/work/file.txt';
+  AssertEquals('a subtree grant covers the contents', Ord(adAllow),
+    Ord(Decide([R], S)));
+end;
+
+procedure TApprovalTest.TestExactAndSubtreeGrantsBothSurvive;
+var
+  Store: TSqliteStore;
+  Src: IApprovalStore;
+  Ctx: TApprovalContext;
+  Rules: TApprovalRuleArray;
+  R: TApprovalRule;
+  E: string;
+  ExactCount, TreeCount, I: Integer;
+begin
+  { The exact flag is part of a rule's IDENTITY, so it must be in the UNIQUE key.
+    If it is not, the second of these two grants collides with the first on every
+    other column and INSERT OR IGNORE discards it - the bucket bug (v25) again,
+    one column over. Both must persist. }
+  Store := OpenStore;
+  try
+    Src := TStoreApprovalStore.Create(Store);
+    Ctx.WorkspaceId := 7;
+    Ctx.SessionId := 's1';
+
+    R := Default(TApprovalRule);
+    R.Effect := aeAllow;
+    R.Scope := asWorkspace;
+    R.WorkspaceId := 7;
+    R.Ref := 'path:';            // a path rule's ref; the directory is its identity
+    R.Directory := 'work';
+    R.Extension := '';
+    R.AnyParams := True;
+    R.ExactDirectory := True;
+    AssertTrue('save the exact grant', Src.Save(R, E));
+
+    R.ExactDirectory := False;
+    AssertTrue('save the subtree grant', Src.Save(R, E));
+
+    AssertTrue('load', Src.Load(Ctx, Rules, E));
+    ExactCount := 0;
+    TreeCount := 0;
+    for I := 0 to High(Rules) do
+      if Rules[I].Directory = 'work' then
+        if Rules[I].ExactDirectory then
+          Inc(ExactCount)
+        else
+          Inc(TreeCount);
+    AssertEquals('the exact grant survived', 1, ExactCount);
+    AssertEquals('and so did the subtree grant', 1, TreeCount);
   finally
     Store.Free;
   end;

@@ -64,6 +64,10 @@ type
       '' = any. }
     Directory: string;
     Extension: string;
+    { When True, Directory matches that directory ONLY, not its subtree. Default
+      False keeps the v1 meaning (subtree-inclusive), so every stored rule and
+      every existing grant behaves exactly as before. }
+    ExactDirectory: Boolean;
     { A coarse effect-class grant. abNone = an ordinary rule (v1 behaviour). A
       bucket rule ignores Ref/Params and matches ANY subject whose Bucket is
       covered by this one, so one grant can authorise a class of work. }
@@ -181,8 +185,10 @@ function Decide(const ARules: TApprovalRuleArray;
 function NormalizeDirectory(const ADirectory: string): string;
 { Normalise an extension (strip a leading '.'; lower-case). }
 function NormalizeExtension(const AExtension: string): string;
-{ True when APath is ADirectory or below it, component-wise. '' dir = any. }
-function PathInDirectory(const APath, ADirectory: string): Boolean;
+{ True when APath is ADirectory or below it, component-wise. '' dir = any.
+  ASubtree False means the directory itself only, not its contents. }
+function PathInDirectory(const APath, ADirectory: string;
+  ASubtree: Boolean = True): Boolean;
 { True when APath's final component ends in '.' + AExtension. '' ext = any. }
 function PathHasExtension(const APath, AExtension: string): Boolean;
 function DefaultApprovalRule(const AEffect: TApprovalEffect): TApprovalRule;
@@ -345,7 +351,8 @@ begin
     if ASubject.Path = '' then
       Exit(False);
     if (ARule.Directory <> '') and
-      (not PathInDirectory(ASubject.Path, ARule.Directory)) then
+      (not PathInDirectory(ASubject.Path, ARule.Directory,
+        not ARule.ExactDirectory)) then
       Exit(False);
     if (ARule.Extension <> '') and
       (not PathHasExtension(ASubject.Path, ARule.Extension)) then
@@ -374,7 +381,8 @@ begin
   Result := LowerCase(Result);
 end;
 
-function PathInDirectory(const APath, ADirectory: string): Boolean;
+function PathInDirectory(const APath, ADirectory: string;
+  ASubtree: Boolean): Boolean;
 var
   Dir, P: string;
 begin
@@ -386,10 +394,13 @@ begin
   P := Trim(APath);
   while (Length(P) >= 2) and (P[1] = '.') and (P[2] = '/') do
     P := Copy(P, 3, MaxInt);
-  { Component-wise: the path equals the directory or continues with '/'. }
-  Result := (P = Dir) or
-    ((Length(P) > Length(Dir)) and (Copy(P, 1, Length(Dir)) = Dir) and
-     (P[Length(Dir) + 1] = '/'));
+  { Component-wise: the path equals the directory, or (when the grant covers the
+    subtree) continues with '/'. A directory-only grant must not authorise what
+    lives inside it. }
+  Result := (P = Dir);
+  if (not Result) and ASubtree then
+    Result := (Length(P) > Length(Dir)) and (Copy(P, 1, Length(Dir)) = Dir) and
+      (P[Length(Dir) + 1] = '/');
 end;
 
 function PathHasExtension(const APath, AExtension: string): Boolean;
