@@ -389,6 +389,10 @@ type
     { Delete every message a turn appended; an early cancel leaves none. }
     function DeleteTurnMessages(ATurnId: Int64;
       out AError: TStoreError): Boolean;
+    { Delete the turn row itself. Messages and requests follow by cascade
+      (foreign_keys is ON), so a turn cancelled before it became persistable
+      leaves nothing at all. }
+    function DeleteTurn(ATurnId: Int64; out AError: TStoreError): Boolean;
     function QueryMessages(const ASessionId: string;
       out AMessages: TMessageRecordArray; out AError: TStoreError): Boolean;
     { A turn's final assistant reply, or '' when it has none. One column, so a
@@ -2669,6 +2673,36 @@ begin
       Stmt.BindInt64(1, ATurnId);
       if Stmt.Step <> SQLITE_DONE then
         Exit(Fail(AError, seError, 'could not drop messages', DbErrorText));
+    finally
+      Stmt.Free;
+    end;
+    Result := True;
+  finally
+    FLock.Release;
+  end;
+end;
+
+function TSqliteStore.DeleteTurn(ATurnId: Int64;
+  out AError: TStoreError): Boolean;
+var
+  Stmt: TStmt;
+begin
+  AError := OkError;
+  FLock.Acquire;
+  try
+    if not EnsureOpen(AError) then
+      Exit(False);
+    if ATurnId <= 0 then
+      Exit(Fail(AError, seInvalidArgument, 'turn id is required', ''));
+    { One statement: messages and requests carry ON DELETE CASCADE and
+      foreign_keys is ON, so the turn row is the only thing to remove. }
+    Stmt := TStmt.Create(FDb, 'DELETE FROM turns WHERE id = ?');
+    try
+      if not Stmt.Valid then
+        Exit(Fail(AError, seError, 'could not discard turn', DbErrorText));
+      Stmt.BindInt64(1, ATurnId);
+      if Stmt.Step <> SQLITE_DONE then
+        Exit(Fail(AError, seError, 'could not discard turn', DbErrorText));
     finally
       Stmt.Free;
     end;

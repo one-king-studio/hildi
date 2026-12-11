@@ -173,6 +173,7 @@ type
     procedure FinishRequest(ARequestId: Int64; const AOutcome: TRequestOutcome);
     procedure FinishTurn(ATurnId: Int64; const AOutcome: TTurnOutcome);
     procedure DropTurnMessages(ATurnId: Int64);
+    procedure DiscardTurn(ATurnId: Int64);
     property Appends: Integer read FAppends;
   end;
 
@@ -185,6 +186,10 @@ type
     BeginRequests: Integer;
     FinishRequests: Integer;
     FinishTurns: Integer;
+    { How many turns the loop discarded outright (cancelled before it was ever
+      persistable). Such a turn must leave no row, so this counts calls to
+      DiscardTurn. }
+    DiscardedTurns: Integer;
     LastTurnStatus: TTurnStatus;
     LastRequestModel: string;
     { Which provider the loop named when it opened the request, and the
@@ -224,6 +229,7 @@ type
     procedure FinishRequest(ARequestId: Int64; const AOutcome: TRequestOutcome);
     procedure FinishTurn(ATurnId: Int64; const AOutcome: TTurnOutcome);
     procedure DropTurnMessages(ATurnId: Int64);
+    procedure DiscardTurn(ATurnId: Int64);
   end;
 
   { Reports cancelled from the Nth check on, for the loop's cancel seam. }
@@ -377,6 +383,7 @@ type
     procedure TestToolResultCarriesNameOkAndDuration;
     procedure TestLoopStopsWhenCancelled;
     procedure TestEarlyCancelDropsTheTurn;
+    procedure TestCancelBeforeLiveLeavesNoTurnRow;
     procedure TestCancelBeforeDispatchStillAnswersTheCalls;
     procedure TestLateCancelKeepsTheTurn;
     procedure TestQueuedPromptIsInjected;
@@ -732,6 +739,11 @@ begin
   FInner.DropTurnMessages(ATurnId);
 end;
 
+procedure TCountingStore.DiscardTurn(ATurnId: Int64);
+begin
+  FInner.DiscardTurn(ATurnId);
+end;
+
 { TRecordingStore }
 
 constructor TRecordingStore.Create;
@@ -839,6 +851,12 @@ end;
 procedure TRecordingStore.DropTurnMessages(ATurnId: Int64);
 begin
   FInner.DropTurnMessages(ATurnId);
+end;
+
+procedure TRecordingStore.DiscardTurn(ATurnId: Int64);
+begin
+  Inc(DiscardedTurns);
+  FInner.DiscardTurn(ATurnId);
 end;
 
 { TCancelAfter }
@@ -2065,6 +2083,32 @@ begin
   end;
 end;
 
+procedure TAgentLoopTest.TestCancelBeforeLiveLeavesNoTurnRow;
+var
+  Rec: TRecordingStore;
+  Cancel: TCancelAfter;
+  Answer: string;
+  Err: TLLMError;
+begin
+  { A cancel that lands before the turn ever holds an assistant message or a
+    tool call with results must leave NOTHING - not an empty tsCancelled turn
+    row. The prompt returns to the composer and the session is as if the turn
+    never opened. }
+  Rec := BuildLoopRecording;
+  Cancel := TCancelAfter.Create(0);
+  try
+    FLoop.CancelCheck := Cancel.Check;
+    FFake.AddResponse([TextDelta('never seen'), FinishFrame('stop'), DoneFrame]);
+    AssertFalse('cancelled', FLoop.Send('go', nil, Answer, Err));
+    AssertEquals('cancelled error', Ord(leCancelled), Ord(Err.Code));
+    AssertEquals('the turn row was discarded', 1, Rec.DiscardedTurns);
+    AssertEquals('no messages kept', 0, Length(Rec.Messages));
+    AssertEquals('no turn was finished', 0, Rec.FinishTurns);
+  finally
+    Cancel.Free;
+  end;
+end;
+
 procedure TAgentLoopTest.TestEarlyCancelDropsTheTurn;
 var
   Rec: TRecordingStore;
@@ -2083,8 +2127,9 @@ begin
     AssertEquals('cancelled', Ord(leCancelled), Ord(Err.Code));
     AssertTrue('the turn was dropped', FLoop.LastTurnDropped);
     AssertEquals('no messages kept', 0, Length(Rec.Messages));
-    AssertEquals('turn row still cancelled', Ord(tsCancelled),
-      Ord(Rec.LastTurnStatus));
+    { Never live, so no row: see TestCancelBeforeLiveLeavesNoTurnRow. }
+    AssertEquals('the turn row was discarded', 1, Rec.DiscardedTurns);
+    AssertEquals('no status written', 0, Rec.FinishTurns);
   finally
     Cancel.Free;
   end;
@@ -3530,7 +3575,11 @@ begin
     AssertFalse('send cancelled', FLoop.Send('go', nil, Answer, Err));
     AssertEquals('cancelled code', Ord(leCancelled), Ord(Err.Code));
     AssertEquals('only the first request ran', 1, FFake.Calls);
-    AssertEquals('turn cancelled', Ord(tsCancelled), Ord(Rec.LastTurnStatus));
+    { The turn never became persistable, so it is not a turn: no row is written,
+      and the discard is counted instead. An empty tsCancelled row would be a
+      turn a reader can see that did nothing. }
+    AssertEquals('the turn row was discarded', 1, Rec.DiscardedTurns);
+    AssertEquals('no status written', 0, Rec.FinishTurns);
     { A cancel is not an error, so no error block is persisted for it. }
     AssertEquals('no error block', '', Rec.LastError);
   finally

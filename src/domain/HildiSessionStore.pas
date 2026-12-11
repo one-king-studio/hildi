@@ -53,6 +53,7 @@ type
     procedure FinishRequest(ARequestId: Int64; const AOutcome: TRequestOutcome);
     procedure FinishTurn(ATurnId: Int64; const AOutcome: TTurnOutcome);
     procedure DropTurnMessages(ATurnId: Int64);
+    procedure DiscardTurn(ATurnId: Int64);
     { Bytes a tool result may contribute to the prompt; over the cap the prompt
       carries a head plus a marker naming the artifact and the recall tool. 0
       (or less) leaves tool results uncapped. Storage is never affected. }
@@ -290,6 +291,16 @@ var
 begin
   if ATurnId > 0 then
     FStore.DeleteTurnMessages(ATurnId, Err);
+end;
+
+procedure TSqliteConversationStore.DiscardTurn(ATurnId: Int64);
+var
+  Err: TStoreError;
+begin
+  if ATurnId > 0 then
+    FStore.DeleteTurn(ATurnId, Err);
+  FCurrentTurnId := 0;
+  FCurrentRequestId := 0;
 end;
 
 function TSqliteConversationStore.Compose: TChatMessageArray;

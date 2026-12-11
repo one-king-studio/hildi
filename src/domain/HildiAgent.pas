@@ -90,6 +90,10 @@ type
     { Drop every message the open turn appended, keeping the turn row. An early
       cancel leaves no trace. }
     procedure DropTurnMessages(ATurnId: Int64);
+    { Remove the turn row AND everything under it (messages, requests), by
+      cascade. Used when a turn is cancelled before it ever became persistable:
+      it was never a turn, so it must leave nothing a reader could see. }
+    procedure DiscardTurn(ATurnId: Int64);
   end;
 
   TMemoryConversationStore = class(TInterfacedObject, IConversationStore)
@@ -118,6 +122,7 @@ type
     procedure FinishRequest(ARequestId: Int64; const AOutcome: TRequestOutcome);
     procedure FinishTurn(ATurnId: Int64; const AOutcome: TTurnOutcome);
     procedure DropTurnMessages(ATurnId: Int64);
+    procedure DiscardTurn(ATurnId: Int64);
   end;
 
   { A tool's output observer, RxJS-shaped. A streaming tool calls Next for each
@@ -980,6 +985,12 @@ end;
 
 procedure TMemoryConversationStore.DropTurnMessages(ATurnId: Int64);
 begin
+  SetLength(FItems, FTurnMark);
+end;
+
+procedure TMemoryConversationStore.DiscardTurn(ATurnId: Int64);
+begin
+  { No turn rows to remove here, so discarding a turn IS dropping its messages. }
   SetLength(FItems, FTurnMark);
 end;
 
@@ -1892,14 +1903,18 @@ var
   SkillItems: TPromptItemArray;
   I: Integer;
 
+  { Close the turn as failed/cancelled. APersist=False skips the store write
+    entirely: the caller has already discarded the turn row because it was never
+    persistable, and writing a status to a row that no longer exists is at best a
+    no-op. }
   procedure FailTurn(ACode: TLLMErrorCode; const AMessage, ADetail,
-    AFinishReason: string);
+    AFinishReason: string; APersist: Boolean = True);
   begin
     AError := AgentError(ACode, AMessage, ADetail);
     { A user interrupt is not an error. The turn row records the cancelled
       status, and the live UI draws no error block, so persisting one would make
       a resumed session differ from what streamed. }
-    if ACode <> leCancelled then
+    if (ACode <> leCancelled) and APersist then
       FStore.AppendError(AMessage, ADetail);
     TurnOutcome := Default(TTurnOutcome);
     TurnOutcome.Status := tsFailed;
@@ -1909,7 +1924,8 @@ var
     TurnOutcome.ErrorCode := ACode;
     TurnOutcome.ErrorMessage := AMessage;
     TurnOutcome.ErrorDetail := ADetail;
-    FStore.FinishTurn(TurnId, TurnOutcome);
+    if APersist then
+      FStore.FinishTurn(TurnId, TurnOutcome);
   end;
 
   { Persist the pending response merged with the terminal response as one
@@ -1977,11 +1993,17 @@ begin
       part-way, so its calls and results stay paired. }
     if Assigned(FCancel) and FCancel() then
     begin
-      { Nothing committed this turn: drop the prompt so it leaves no trace. }
+      { THE PERSISTABLE-TURN RULE. Until the turn holds an assistant message or
+        a tool call with its results, it is not a turn: discard the ROW as well,
+        so nothing a reader could see survives - not an empty tsCancelled turn.
+        Once it IS persistable, nothing is dropped: the cancel costs only the
+        response in flight. }
       if not Committed then
       begin
-        FStore.DropTurnMessages(TurnId);
+        FStore.DiscardTurn(TurnId);
         FLastTurnDropped := True;
+        FailTurn(leCancelled, 'cancelled', '', '', False);
+        Exit(False);
       end;
       FailTurn(leCancelled, 'cancelled', '', '');
       Exit(False);
@@ -2060,8 +2082,11 @@ begin
       begin
         if (AError.Code = leCancelled) and (not Committed) then
         begin
-          FStore.DropTurnMessages(TurnId);
+          { Same rule on the mid-stream path: never persistable, so no row. }
+          FStore.DiscardTurn(TurnId);
           FLastTurnDropped := True;
+          FailTurn(AError.Code, AError.Message, AError.Detail, '', False);
+          Exit(False);
         end;
         if Attempt > 0 then
           FailTurn(AError.Code,
