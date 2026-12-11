@@ -94,6 +94,7 @@ type
     procedure TestAskCarriesTheOutsideFact;
     procedure TestOutsideCommandOffersTheAllBucket;
     procedure TestCdOutsideRaisesADirectoryAccessAsk;
+    procedure TestWhitelistedDirectorySuppressesTheAccessAskOnly;
     procedure TestSubstitutionIsShownInTheAsk;
     procedure TestWildcardAllowedCatStillAsksAboutThePath;
     procedure TestExactlyApprovedCatDoesNotAskAboutThePath;
@@ -659,6 +660,99 @@ begin
     AssertEquals('negated ref', 'run_command:git', Asks[0].Subject.Ref);
   finally
     Tool.Free;
+  end;
+end;
+
+procedure TCommandToolTest.TestWhitelistedDirectorySuppressesTheAccessAskOnly;
+var
+  Svc: IApprovalService;
+  Prompt: TFakePrompt;
+  Ctx: TApprovalContext;
+  Cfg: TCommandToolConfig;
+  Tool: TCommandTool;
+  All, DirOnly, FileOnly: TApprovalAskArray;
+  Res: TApprovalBatchResult;
+  Rule: TApprovalRule;
+  Root, E: string;
+  I: Integer;
+begin
+  { THE PAYOFF, tested through the service because suppression is a DECISION
+    ("an allow rule matches, so do not prompt"), not ask generation.
+
+    With the directory granted, the directory-access ask resolves WITHOUT
+    prompting. A file-effect ask for the same command is a different ref, so it
+    still prompts: the operator answers one dialog, not two.
+
+    The asks are the REAL ones the tool produces - hand-building them missed that
+    an ask needs its options, and Resolve rejects an option key it cannot find. }
+  Root := IncludeTrailingPathDelimiter(GetTempDir) + 'cmdroot4';
+  ForceDirectories(Root);
+  Cfg := MakeConfig(0);
+  Cfg.DefaultCwd := Root;
+  Ctx.WorkspaceId := 1;
+  Ctx.SessionId := '';
+
+  Prompt := TFakePrompt.Create;
+  try
+    Prompt.Allowed := True;
+    Prompt.OptionKey := 'once';
+    Svc := TApprovalService.Create(FApprovalStore, Prompt.Prompt, Ctx);
+    Tool := TCommandTool.Create(Cfg, ServiceWith(nil), FExecutor);
+    try
+      All := Tool.ApprovalAsks(
+        '{"command":"cd /tmp && touch f.txt","reason":"r"}');
+
+      DirOnly := nil;
+      FileOnly := nil;
+      for I := 0 to High(All) do
+        if All[I].Subject.Ref = 'dir:' then
+        begin
+          SetLength(DirOnly, Length(DirOnly) + 1);
+          DirOnly[High(DirOnly)] := All[I];
+        end
+        else if All[I].Subject.Ref = 'path:' then
+        begin
+          SetLength(FileOnly, Length(FileOnly) + 1);
+          FileOnly[High(FileOnly)] := All[I];
+        end;
+      AssertEquals('one directory ask', 1, Length(DirOnly));
+      AssertEquals('one file ask', 1, Length(FileOnly));
+
+      { Before the grant, the directory ask prompts. Its options are the three
+        dir scopes - there is no `once` on this ask, so the fake must answer with
+        one that exists. }
+      Prompt.Calls := 0;
+      Prompt.OptionKey := 'dir_tree';
+      AssertTrue('resolve the directory ask', Svc.Resolve(DirOnly, Res));
+      AssertEquals('it prompted', 1, Prompt.Calls);
+
+      { Grant /tmp and its subtree, as the operator would have. }
+      Rule := Default(TApprovalRule);
+      Rule.Effect := aeAllow;
+      Rule.Scope := asGlobal;
+      Rule.Ref := 'dir:';
+      Rule.AnyParams := True;
+      Rule.Directory := '/tmp';
+      Rule.ExactDirectory := False;
+      AssertTrue('the grant is stored', FApprovalStore.Save(Rule, E));
+
+      { The SAME directory ask now resolves with NO prompt. }
+      Prompt.Calls := 0;
+      AssertTrue('resolve again', Svc.Resolve(DirOnly, Res));
+      AssertEquals('the directory ask was suppressed', 0, Prompt.Calls);
+
+      { The file ask under it is a different ref and still prompts. Its own
+        option vocabulary is once/exact/dir/any. }
+      Prompt.Calls := 0;
+      Prompt.OptionKey := 'once';
+      AssertTrue('resolve the file ask', Svc.Resolve(FileOnly, Res));
+      AssertEquals('the file ask still prompts', 1, Prompt.Calls);
+    finally
+      Tool.Free;
+    end;
+  finally
+    Prompt.Free;
+    RemoveDir(Root);
   end;
 end;
 
