@@ -192,6 +192,12 @@ type
       inline; the pop waits for the next Step/OnLoop. }
 
     FPendingAskRef: string;
+    { BATCHING. A command can raise several asks; the dialog stays open across
+      them so the screen does not reflow under the pointer. FPendingBatchId is
+      the batch the open modal belongs to; FAwaitingNextAsk is set when the
+      operator approved and the next ask has not arrived yet. }
+    FPendingBatchId: Int64;
+    FAwaitingNextAsk: Boolean;
     { Ask refs already answered this session. A spy re-attaches on every switch
       with FromSeq=0, which means "replay the whole live turn" - so a child's ask
       that was already answered is delivered AGAIN as if it were new, and the
@@ -2386,6 +2392,16 @@ begin
     carries its duration) means the reasoning stream has ended. }
   if not (E.Kind in [teReasoningDelta, teReasoningDone]) then
     FinalizeThinking;
+  { BATCHING END. The operator approved an ask and we are holding the dialog open
+    for the next one. If this event is NOT another ask for that batch, no further
+    ask is coming, so the dialog closes here rather than hanging open over a turn
+    that has resumed. }
+  if FAwaitingNextAsk and
+    not ((E.Kind = teApprovalAsk) or (E.Kind = teSubagentAsk)) then
+  begin
+    FAwaitingNextAsk := False;
+    FApprovalHost.RequestClose;
+  end;
   case E.Kind of
     teUserMessage:
       HandleUserMessage(E.Text);
@@ -2644,9 +2660,26 @@ procedure THarnessApp.ShowApproval(const E: TTurnEvent);
 var
   Sz: TSize;
 begin
+  { BATCHING. If we are already showing a dialog for this same batch, the
+    operator's answer has come back and the next ask in the command has arrived:
+    SWAP the content instead of closing and re-opening. That is the whole point -
+    the plane, its position and its size stay put, so the screen does not reflow
+    under the pointer between the parts of one command. }
+  if (FModal <> nil) and (E.Ask.BatchId <> 0) and
+    (E.Ask.BatchId = FPendingBatchId) and FAwaitingNextAsk then
+  begin
+    FAwaitingNextAsk := False;
+    FPendingAskRef := E.AskRef;
+    FModal.ShowAsk(E.Ask);
+    SetState(psApproval, 'Approval needed');
+    Exit;
+  end;
+
   FModal := TApprovalModal.Create(E.Ask, FTheme);
   FModal.OnChoose := OnApprovalChosen;
   FPendingAskRef := E.AskRef;
+  FPendingBatchId := E.Ask.BatchId;
+  FAwaitingNextAsk := False;
   Sz := Default(TSize);
   Sz.W := FSurface.Width;
   Sz.H := FSurface.Height;
@@ -2665,8 +2698,18 @@ begin
   if (FPendingAskRef <> '') and (FAnsweredAsks <> nil) then
     FAnsweredAsks.Add(FPendingAskRef);
   FAskRefIsChild := False;
-  { Defer popping: we are inside the modal's own event handler. }
-  FApprovalHost.RequestClose;
+  { BATCHING. An APPROVAL may be followed by another ask for the SAME batch,
+    which will arrive as the next event; keeping the dialog open across it is the
+    point, because closing and re-opening reflows the screen.
+
+    Two cases must NOT hold it open: a deny (the command ends), and an ask with
+    BatchId 0, which is not part of a batch at all - a hand-built ask, or one
+    from a producer that predates batching. Those close immediately, exactly as
+    before. }
+  if (not AChoice.Allowed) or (FPendingBatchId = 0) then
+    FApprovalHost.RequestClose
+  else
+    FAwaitingNextAsk := True;
 end;
 
 procedure THarnessApp.ApprovalHostClosed;

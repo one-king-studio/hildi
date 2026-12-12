@@ -51,6 +51,7 @@ type
     procedure TestModalShowsTheScopeAndFooter;
     procedure TestModalDetailsUseTheSunkenBackground;
     procedure TestModalShowsTheScriptAndBoldsTheFocus;
+    procedure TestShowAskResetsAnsweredStateForTheNextQuestion;
     procedure TestModalEffectAskShowsThePathAndTheScript;
     procedure TestModalScrollsToTheFocus;
     procedure TestModalScrollKeysAndWheel;
@@ -844,6 +845,32 @@ begin
     Modal.HandleEvent(Key(kkEnter));
     AssertEquals('answered', 1, FRecorder.Count);
     AssertFalse('denied', FRecorder.Last.Allowed);
+  finally
+    Modal.Free;
+  end;
+end;
+
+procedure TApprovalModalTest.TestShowAskResetsAnsweredStateForTheNextQuestion;
+var
+  Modal: TApprovalModal;
+begin
+  { THE POINT OF BATCHING. An answered modal must accept the NEXT ask's answer.
+    Without the reset, ShowAsk would swap the content but the modal would ignore
+    every key - the operator would see a fresh question that could not be
+    answered, and the turn would hang until the approval timed out. }
+  Modal := TApprovalModal.Create(MakeAsk(2));
+  try
+    Modal.OnChoose := FRecorder.OnChoose;
+    Modal.HandleEvent(Key(kkEnter));
+    AssertTrue('answered once', Modal.Answered);
+    AssertEquals('one choice', 1, FRecorder.Count);
+
+    Modal.ShowAsk(MakeAsk(3));
+    AssertFalse('the new ask is unanswered', Modal.Answered);
+    AssertEquals('selection reset', 0, Modal.Selected);
+
+    Modal.HandleEvent(Key(kkEnter));
+    AssertEquals('the second ask can be answered', 2, FRecorder.Count);
   finally
     Modal.Free;
   end;

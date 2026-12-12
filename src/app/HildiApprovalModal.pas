@@ -87,6 +87,13 @@ type
     constructor Create(const AAsk: TApprovalAsk); overload;
     constructor Create(const AAsk: TApprovalAsk;
       const ATheme: TTheme); overload;
+    { Replace the ask in place, resetting the answered state and the layout.
+
+      This is what keeps a BATCHED command's dialog stable: the operator answers
+      ask 1, the next ask arrives, and the same window swaps its content rather
+      than closing and re-opening (which reflows the screen under the pointer).
+      Only the content changes - the plane, its position and its size do not. }
+    procedure ShowAsk(const AAsk: TApprovalAsk);
     function Measure(const AAvail: TSize): TSize; override;
     procedure Render(const S: ISurface); override;
     function HandleEvent(const E: TInputEvent): Boolean; override;
@@ -506,6 +513,23 @@ begin
   FScope := asWorkspace;
   FAnswered := False;
   FHover := HoverNone;
+end;
+
+procedure TApprovalModal.ShowAsk(const AAsk: TApprovalAsk);
+begin
+  { Same widget, new question. Everything that belonged to the previous ask is
+    reset: the answered flag (or the next choice would be ignored), the
+    selection, the hover, and the laid-out script - the new ask may name a
+    different file or a different command entirely. }
+  FAsk := AAsk;
+  FSelected := 0;
+  FAnswered := False;
+  FHover := HoverNone;
+  FScroll := 0;
+  FScriptRows := nil;
+  FFocusRow := -1;
+  FScriptWidth := 0;
+  { EnsureLayout re-runs on the next Render because the width cache is cleared. }
 end;
 
 function TApprovalModal.RightCol(const AText: UnicodeString): Integer;
