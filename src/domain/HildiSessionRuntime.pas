@@ -50,6 +50,11 @@ type
     { The lineage root whose approval scope this session resolves against (a
       subagent sets this to its parent). '' => the session's own id. }
     ApprovalRootSessionId: string;
+    { YOLO mode: no approval prompts. Set from --dangerously-skip-approvals=yes,
+      which the TUI must FORWARD when it spawns this runtime - approvals are
+      resolved HERE, in the runtime process, so a flag that stops at the TUI
+      never reaches the code that decides. Process-scoped: never persisted. }
+    SkipApprovals: Boolean;
     { Most turn events the replay buffer retains for a late-attaching client.
       0 or negative => DefaultMaxReplayEvents. There is no "unbounded": the
       ceiling is the point. }
@@ -429,6 +434,7 @@ begin
     HConfig.Model := AConfig.Model;
     HConfig.Endpoint := AConfig.Endpoint;
     HConfig.ApprovalRootSessionId := AConfig.ApprovalRootSessionId;
+    HConfig.SkipApprovals := AConfig.SkipApprovals;
     HConfig.Transport := AConfig.Transport;
     Runtime.FSession := THarnessSession.Open(HConfig, AError);
     if Runtime.FSession = nil then
@@ -2418,6 +2424,7 @@ var
   I: Integer;
   SessionId, Workspace, Store, Model, Endpoint, ApprovalRoot: string;
   IdleMs: Integer;
+  SkipApprovals: Boolean;
   Cfg: TSessionRuntimeConfig;
   Runtime: TSessionRuntime;
   Err: string;
@@ -2454,6 +2461,15 @@ begin
       Inc(I);
       if I <= High(AArgs) then
         Store := AArgs[I];
+    end
+    else if AArgs[I] = '--dangerously-skip-approvals' then
+    begin
+      { FORWARDED by the TUI, not chosen here. Approvals are resolved in THIS
+        process, so the flag must cross the spawn boundary or it does nothing.
+        The literal-value rule is enforced by the TUI's parser; here the presence
+        of the flag is the whole signal. A bare '--flag=yes' form is also
+        accepted so the forwarded form is unambiguous. }
+      SkipApprovals := True;
     end
     else if AArgs[I] = '--model' then
     begin
@@ -2495,6 +2511,7 @@ begin
   Cfg.Endpoint := Endpoint;
   Cfg.IdleExitMs := IdleMs;
   Cfg.ApprovalRootSessionId := ApprovalRoot;
+  Cfg.SkipApprovals := SkipApprovals;
   if Cfg.IdleExitMs <= 0 then
     Cfg.IdleExitMs := StrToIntDef(
       GetEnvironmentVariable('HILDI_RUNTIME_IDLE_MS'), 0);

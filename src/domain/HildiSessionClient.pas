@@ -37,6 +37,10 @@ type
     { The lineage root whose approval scope the spawned session resolves against
       (a subagent's parent). '' => the session's own id. }
     ApprovalRootSessionId: string;
+    { YOLO mode, forwarded to the spawned runtime. Approvals are resolved in the
+      RUNTIME process, so a flag that stops at this client never reaches the code
+      that decides - which is why the dialog kept appearing. }
+    SkipApprovals: Boolean;
   end;
 
   TSessionClient = class;
@@ -101,7 +105,8 @@ implementation
 
 {$ifdef unix}
 function SpawnDetached(const ACommand, ASessionId, AWorkspace,
-  AStore, ALogPath, AApprovalRoot: string; AIdleExitMs: Integer): Boolean;
+  AStore, ALogPath, AApprovalRoot: string; AIdleExitMs: Integer;
+  ASkipApprovals: Boolean): Boolean;
 var
   P: TProcess;
   Inner, Script: string;
@@ -114,6 +119,11 @@ begin
     Inner := Inner + ' --approval-root ' + ShellQuote(AApprovalRoot);
   if AIdleExitMs > 0 then
     Inner := Inner + ' --idle-ms ' + IntToStr(AIdleExitMs);
+  { FORWARDED, and only when set. Approvals resolve in the spawned runtime, so
+    omitting this is exactly why --dangerously-skip-approvals=yes appeared to do
+    nothing: the flag stopped at the TUI. }
+  if ASkipApprovals then
+    Inner := Inner + ' --dangerously-skip-approvals';
   { ponytail: nohup + sh is the portable detach idiom on macOS and Linux.
     Ceiling: relies on /bin/sh and nohup. Upgrade path: a native fork/setsid
     when we want to avoid the shell. }
@@ -281,7 +291,8 @@ begin
         if not SpawnDetached(AConfig.RuntimeCommand, AConfig.SessionId,
           AConfig.WorkspacePath, AConfig.StorePath,
           RuntimeDir + AConfig.SessionId + '.log',
-          AConfig.ApprovalRootSessionId, AConfig.IdleExitMs) then
+          AConfig.ApprovalRootSessionId, AConfig.IdleExitMs,
+          AConfig.SkipApprovals) then
         begin
           AError := 'could not spawn a runtime';
           Client.Free;

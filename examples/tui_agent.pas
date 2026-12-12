@@ -43,6 +43,8 @@ type
     FStorePath: string;
     FWorkspaceRoot: string;
     FModel: string;
+    { YOLO mode, forwarded to every runtime this launcher spawns. }
+    FSkipApprovals: Boolean;
     { The views opened by Switch, kept alive for the app's lifetime (the app
       holds a reference to the active one). }
     FOpened: TObjectList;
@@ -50,6 +52,10 @@ type
     constructor Create(ASession: TSessionView; AApp: THarnessApp;
       const AStorePath: string);
     destructor Destroy; override;
+    { YOLO mode: forwarded to every runtime this launcher spawns. Approvals are
+      resolved in the RUNTIME process, so the flag must cross the spawn boundary
+      or it never reaches the code that decides. }
+    property SkipApprovals: Boolean read FSkipApprovals write FSkipApprovals;
     procedure Connect;
     { Open another session for the app: a fresh view and a spawned runtime
       driver. False + AError on failure (the view is released). }
@@ -118,6 +124,7 @@ begin
   ClientCfg.SpawnTimeoutMs := 5000;
   ClientCfg.RuntimeCommand := ResolveRuntimeBinary(
     GetEnvironmentVariable('HILDI_RUNTIME_BIN'), ParamStr(0));
+  ClientCfg.SkipApprovals := FSkipApprovals;
   Driver := RemoteDriver(ClientCfg, Err);
   if Driver = nil then
   begin
@@ -159,6 +166,7 @@ begin
   ClientCfg.SpawnTimeoutMs := 5000;
   ClientCfg.RuntimeCommand := ResolveRuntimeBinary(
     GetEnvironmentVariable('HILDI_RUNTIME_BIN'), ParamStr(0));
+  ClientCfg.SkipApprovals := FSkipApprovals;
   ADriver := RemoteDriver(ClientCfg, AError);
   if ADriver = nil then
   begin
@@ -259,6 +267,7 @@ begin
     connecting (a named/resumed session); the driver attaches after. }
   App := THarnessApp.Create(Surface, Input, Session, nil, ThemeMode, Light);
   Launcher := TLauncher.Create(Session, App, StorePath);
+  Launcher.SkipApprovals := Opts.SkipApprovals;
   try
     { The /sessions modal can open another session: the launcher owns the view
       and spawns the runtime. }
