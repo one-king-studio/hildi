@@ -718,11 +718,10 @@ begin
       AssertEquals('one directory ask', 1, Length(DirOnly));
       AssertEquals('one file ask', 1, Length(FileOnly));
 
-      { Before the grant, the directory ask prompts. Its options are the three
-        dir scopes - there is no `once` on this ask, so the fake must answer with
-        one that exists. }
+      { Before the grant, the directory ask prompts. Its options are Vocabulary
+        B, so `dir` (the subtree grant) is a valid answer. }
       Prompt.Calls := 0;
-      Prompt.OptionKey := 'dir_tree';
+      Prompt.OptionKey := 'dir';
       AssertTrue('resolve the directory ask', Svc.Resolve(DirOnly, Res));
       AssertEquals('it prompted', 1, Prompt.Calls);
 
@@ -784,30 +783,25 @@ begin
       begin
         Found := True;
         for K := 0 to High(Asks[I].Options) do
-          if Asks[I].Options[K].Key = 'dir_only' then
+          if Asks[I].Options[K].Key = 'exact' then
           begin
             FormDir := Asks[I].Options[K].Rule.Directory;
-            AssertTrue('dir_only grants the directory exactly',
+            AssertTrue('exact grants the directory exactly',
               Asks[I].Options[K].Rule.ExactDirectory);
           end
-          else if Asks[I].Options[K].Key = 'dir_tree' then
+          else if Asks[I].Options[K].Key = 'dir' then
           begin
             TreeDir := Asks[I].Options[K].Rule.Directory;
-            AssertFalse('dir_tree covers the subtree',
-              Asks[I].Options[K].Rule.ExactDirectory);
-          end
-          else if Asks[I].Options[K].Key = 'dir_parent' then
-          begin
-            ParentDir := Asks[I].Options[K].Rule.Directory;
-            AssertFalse('dir_parent covers the subtree',
+            AssertFalse('dir covers the subtree',
               Asks[I].Options[K].Rule.ExactDirectory);
           end;
       end;
 
+    { VOCABULARY B: one list for every outside access, so the directory ask no
+      longer has its own three-option set. }
     AssertTrue('a directory-access ask was raised', Found);
-    AssertEquals('dir_only names the directory', '/tmp', FormDir);
-    AssertEquals('dir_tree names the directory', '/tmp', TreeDir);
-    AssertEquals('dir_parent names its parent', '/', ParentDir);
+    AssertEquals('exact names the directory', '/tmp', FormDir);
+    AssertEquals('dir names the directory', '/tmp', TreeDir);
   finally
     Tool.Free;
     RemoveDir(Root);

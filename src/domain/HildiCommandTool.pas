@@ -372,6 +372,20 @@ procedure AddBucketOption(var AAsk: TApprovalAsk; const AKey, ACaption: string;
     AAsk.Options[High(AAsk.Options)] := Opt;
   end;
 
+  { The confined bucket for an EFFECT DIRECTION, so a file ask can offer the
+    class-wide grant its command-ask sibling already does. Options are uniform
+    across every producer (Approval_Dialog_Scenarios.md); this is the one entry
+    whose wording differs only by read/write. }
+  procedure AddConfinedBucketOption(var AAsk: TApprovalAsk; AWrite: Boolean);
+  begin
+    if AWrite then
+      AddBucketOption(AAsk, 'bucket_write',
+        'always allow writes in workspace', abWrite)
+    else
+      AddBucketOption(AAsk, 'bucket_read',
+        'always allow reads in workspace', abRead);
+  end;
+
   procedure AddOption(var AAsk: TApprovalAsk; const AKey, ACaption: string;
     APersists: Boolean; const AParams: TApprovalParams; AAny: Boolean);
   var
@@ -458,6 +472,15 @@ procedure AddBucketOption(var AAsk: TApprovalAsk; const AKey, ACaption: string;
       Result[High(Result)].Summary := 'read ' + LRel;
     Result[High(Result)].Subject.Ref := LRef;
     Result[High(Result)].Subject.Path := LRel;
+    { THE EFFECT CLASS, so the confined bucket can cover a file ask. Without
+      this the subject is abNone and BucketCovers refuses it, which made the
+      "always allow reads/writes in workspace" option unable to match anything.
+      A file ask is inside-only by construction: its path is workspace-relative. }
+    if AWrite then
+      Result[High(Result)].Subject.Bucket := abWrite
+    else
+      Result[High(Result)].Subject.Bucket := abRead;
+    Result[High(Result)].Subject.Outside := False;
     SetLength(Result[High(Result)].Subject.Params, 1);
     Result[High(Result)].Subject.Params[0] := LRel;
     AddOption(Result[High(Result)], 'once', 'allow once', False, nil, False);
@@ -469,15 +492,22 @@ procedure AddBucketOption(var AAsk: TApprovalAsk; const AKey, ACaption: string;
     else
       AddFileScope(Result[High(Result)], 'dir',
         'always in ' + DirOfRelative(LRel) + '/', DirOfRelative(LRel), '');
-    if AWrite and (ExtOfRelative(LRel) <> '') then
+    { Extension scopes for READS too, not only writes: the operator sees the
+      same shape regardless of direction. }
+    if ExtOfRelative(LRel) <> '' then
     begin
       AddFileScope(Result[High(Result)], 'ext',
         'always .' + ExtOfRelative(LRel) + ' files', '', ExtOfRelative(LRel));
-      AddFileScope(Result[High(Result)], 'dir_ext',
-        'always .' + ExtOfRelative(LRel) + ' files in ' +
-        DirOfRelative(LRel) + '/', DirOfRelative(LRel), ExtOfRelative(LRel));
+      { Omitted at the workspace root, where it is byte-identical to `ext`. }
+      if DirOfRelative(LRel) <> '' then
+        AddFileScope(Result[High(Result)], 'dir_ext',
+          'always .' + ExtOfRelative(LRel) + ' files in ' +
+          DirOfRelative(LRel) + '/', DirOfRelative(LRel), ExtOfRelative(LRel));
     end;
-    AddOption(Result[High(Result)], 'any', 'always ' + LRef, True, nil, True);
+    { The `any` file option is RETIRED: "any params on this file tool" was
+      narrower than the class-wide bucket below and, at the workspace root,
+      built the identical rule to `dir`. The bucket is the broad grant now. }
+    AddConfinedBucketOption(Result[High(Result)], AWrite);
   end;
 
   { One file-effect ask covering a whole GROUP of paths, instead of one ask per
@@ -564,6 +594,9 @@ procedure AddBucketOption(var AAsk: TApprovalAsk; const AKey, ACaption: string;
       AddFileScope(Result[High(Result)], 'dir_ext',
         'always .' + FirstExt + ' files in ' + FirstDir + '/', FirstDir,
         FirstExt);
+    { The class-wide grant, so a group offers the same shape as a single file.
+      The retired `any` option used to sit here. }
+    AddConfinedBucketOption(Result[High(Result)], AWrite);
     { A bucket option, for the class this group belongs to. }
     if AWrite then
       Result[High(Result)].Subject.Bucket := abWrite
@@ -942,7 +975,7 @@ begin
       Ref := PathRef;
       AddOption(Result[High(Result)], 'once', 'allow once', False, nil, False);
       AddOption(Result[High(Result)], 'exact',
-        'always allow ' + Access[J].Resolved, True,
+        'always allow ' + Access[J].Resolved + ' only', True,
         Result[High(Result)].Subject.Params, False);
       AddDirOption(Result[High(Result)], 'dir',
         'always allow paths under ' + ExtractFileDir(Access[J].Resolved),
@@ -1004,14 +1037,19 @@ begin
       Result[High(Result)].Subject.Params[0] := Resolved;
       StampFocus(Result[High(Result)], J);
       Ref := DirRef;
-      { The three answers differ only in SCOPE, so each option carries the rule
-        it grants. Narrowest first: a hurried Enter grants least. }
-      AddDirScopeOption(Result[High(Result)], 'dir_only',
-        'allow this directory only', Resolved, False);
-      AddDirScopeOption(Result[High(Result)], 'dir_tree',
-        'allow this directory and below', Resolved, True);
-      AddDirScopeOption(Result[High(Result)], 'dir_parent',
-        'allow its parent and below', ExtractFileDir(Resolved), True);
+      { VOCABULARY B, the same list every outside access gets. This replaced a
+        bespoke three-option set (only / and below / parent and below): one
+        shape for the question "may I work out there?", wherever it is asked.
+        "Parent and below" is deliberately gone - it is an upward widening that
+        `dir` (subtree) plus `any` (every outside path) already span between
+        them. }
+      AddOption(Result[High(Result)], 'once', 'allow once', False, nil, False);
+      AddDirScopeOption(Result[High(Result)], 'exact',
+        'always allow ' + Resolved + ' only', Resolved, False);
+      AddDirScopeOption(Result[High(Result)], 'dir',
+        'always allow paths under ' + Resolved, Resolved, True);
+      AddOption(Result[High(Result)], 'any',
+        'always allow any path outside the workspace', True, nil, True);
     end;
   end;
 
