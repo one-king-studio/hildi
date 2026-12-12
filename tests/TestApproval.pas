@@ -20,6 +20,7 @@ type
     Scope: TApprovalScope;
     Calls: Integer;
     LastSummary: string;
+    LastBatchId: Int64;
     function Prompt(const AAsk: TApprovalAsk): TApprovalChoice;
   end;
 
@@ -118,6 +119,8 @@ type
     procedure TestStoreSuppressesDuplicates;
     procedure TestSkipApprovalsAllowsWithoutPrompting;
     procedure TestEnsureOnceOptionIsUniversal;
+    procedure TestAsksInOneResolveShareABatchId;
+    procedure TestSeparateResolvesGetDifferentBatchIds;
     procedure TestSkipApprovalsStillHonoursADeny;
     procedure TestStoreFiltersByContext;
     procedure TestChildResolvesAgainstRootScope;
@@ -290,6 +293,7 @@ function TFakePrompt.Prompt(const AAsk: TApprovalAsk): TApprovalChoice;
 begin
   Inc(Calls);
   LastSummary := AAsk.Summary;
+  LastBatchId := AAsk.BatchId;
   Result := Default(TApprovalChoice);
   Result.Allowed := Allowed;
   Result.TimedOut := TimedOut;
@@ -1281,6 +1285,88 @@ begin
       Subject('run_command:cat', ['test'])));
   finally
     Store.Free;
+  end;
+end;
+
+procedure TApprovalTest.TestAsksInOneResolveShareABatchId;
+var
+  Store: IApprovalStore;
+  Prompt: TFakePrompt;
+  Svc: TApprovalService;
+  Asks: TApprovalAskArray;
+  Res: TApprovalBatchResult;
+  FirstId: Int64;
+begin
+  { Every ask prompted inside ONE Resolve belongs to the same command, so they
+    share a batch id - which is what lets the UI hold one dialog open across
+    them instead of closing and re-opening per ask. }
+  Store := TMemoryApprovalStore.Create;
+  Prompt := TFakePrompt.Create;
+  try
+    Prompt.Allowed := True;
+    Prompt.OptionKey := 'once';
+    Svc := TApprovalService.Create(Store, Prompt.Prompt, Default(TApprovalContext));
+    try
+      Asks := nil;
+      SetLength(Asks, 2);
+      Asks[0] := Default(TApprovalAsk);
+      Asks[0].Summary := 'first';
+      Asks[0].Subject := Subject('run_command:a', []);
+      Asks[1] := Default(TApprovalAsk);
+      Asks[1].Summary := 'second';
+      Asks[1].Subject := Subject('run_command:b', []);
+
+      AssertTrue('resolved', Svc.Resolve(Asks, Res));
+      AssertEquals('both prompted', 2, Prompt.Calls);
+      FirstId := Prompt.LastBatchId;
+      AssertTrue('a batch id was stamped', FirstId <> 0);
+
+      { Same id both times: re-run the single-ask comparison. }
+      Prompt.Calls := 0;
+      AssertTrue('resolved again', Svc.Resolve(Asks, Res));
+      AssertEquals('still one id within the call', FirstId + 1, Prompt.LastBatchId);
+    finally
+      Svc.Free;
+    end;
+  finally
+    Prompt.Free;
+  end;
+end;
+
+procedure TApprovalTest.TestSeparateResolvesGetDifferentBatchIds;
+var
+  Store: IApprovalStore;
+  Prompt: TFakePrompt;
+  Svc: TApprovalService;
+  Asks: TApprovalAskArray;
+  Res: TApprovalBatchResult;
+  FirstId: Int64;
+begin
+  { A DIFFERENT command must get a different id, or the UI would treat two
+    commands as one batch and hold a stale dialog open. }
+  Store := TMemoryApprovalStore.Create;
+  Prompt := TFakePrompt.Create;
+  try
+    Prompt.Allowed := True;
+    Prompt.OptionKey := 'once';
+    Svc := TApprovalService.Create(Store, Prompt.Prompt, Default(TApprovalContext));
+    try
+      Asks := nil;
+      SetLength(Asks, 1);
+      Asks[0] := Default(TApprovalAsk);
+      Asks[0].Summary := 'one';
+      Asks[0].Subject := Subject('run_command:a', []);
+      AssertTrue('first call', Svc.Resolve(Asks, Res));
+      FirstId := Prompt.LastBatchId;
+
+      Asks[0].Subject := Subject('run_command:b', []);
+      AssertTrue('second call', Svc.Resolve(Asks, Res));
+      AssertTrue('a different batch id', Prompt.LastBatchId <> FirstId);
+    finally
+      Svc.Free;
+    end;
+  finally
+    Prompt.Free;
   end;
 end;
 

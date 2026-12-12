@@ -113,6 +113,12 @@ type
     Script: string;
     FocusStart: Integer;
     FocusLen: Integer;
+    { Asks that belong to ONE command share a batch id, so the UI can keep one
+      dialog open while the batch is answered instead of closing and re-opening
+      for each ask. Stamped by TApprovalService.Resolve - the only place that
+      knows which asks belong together. Never persisted; presentation only.
+      0 = not part of a batch (a hand-built ask), which behaves as before. }
+    BatchId: Int64;
     { The model's stated reason for the call, shown in the dialog. '' when the
       tool could not read one; the dialog then shows a placeholder. }
     Reason: string;
@@ -266,6 +272,11 @@ type
       refusing. }
     FSkipApprovals: Boolean;
     FDecisionLock: TCriticalSection;
+    { A monotonic counter behind BatchId. Incremented once per Resolve, so every
+      ask prompted in one call shares an id and a parallel call gets a different
+      one. Not atomic-guarded on purpose: a collision under a race would only
+      merge two dialogs, and the UI treats a mismatch as "replace" anyway. }
+    FNextBatchId: Int64;
     FPromptLock: TCriticalSection;
     { The rule snapshot. Guarded by FDecisionLock for every read and write; a
       prompter never holds FDecisionLock while the prompt is up. }
@@ -788,6 +799,7 @@ begin
   FSkipApprovals := ASkipApprovals;
   FDecisionLock := TCriticalSection.Create;
   FPromptLock := TCriticalSection.Create;
+  FNextBatchId := 0;
   FRules := nil;
 end;
 
@@ -829,8 +841,13 @@ var
   Option: TApprovalOption;
   Applied: TApprovalRule;
   Sorted: TApprovalAsk;
+  BatchId: Int64;
 begin
   AResult := Default(TApprovalBatchResult);
+  { ONE id for this call, so every ask prompted below belongs to the same
+    command and the UI can hold one dialog open across them. }
+  Inc(FNextBatchId);
+  BatchId := FNextBatchId;
 
   { YOLO MODE. Allow everything without reading the store, writing a rule, or
     prompting. Deliberately BEFORE the nil-store check: with approvals skipped
@@ -938,6 +955,9 @@ begin
       Sorted := AAsks[I];
       EnsureOnceOption(Sorted);
       SortOptionsByRisk(Sorted);
+      { Presentation only: these asks belong to one command, so the UI holds one
+        dialog open across them instead of closing and re-opening per ask. }
+      Sorted.BatchId := BatchId;
       Choice := FPrompt(Sorted);
       if not Choice.Allowed then
       begin
@@ -952,7 +972,10 @@ begin
         Exit(True);
       end;
 
-      if not FindOption(AAsks[I], Choice.OptionKey, Option) then
+      { Look the option up in the ask the OPERATOR was shown. EnsureOnceOption
+        may have injected `just once` into Sorted, so searching AAsks[I] would
+        reject a choice the dialog legitimately offered. }
+      if not FindOption(Sorted, Choice.OptionKey, Option) then
       begin
         AResult.Denied := True;
         AResult.Reason := 'invalid approval option: ' + Choice.OptionKey;
