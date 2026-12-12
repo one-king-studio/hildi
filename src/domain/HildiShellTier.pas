@@ -272,40 +272,35 @@ begin
     Result.Summary := 'read ' + Display + CwdSuffix(ACall);
   Result.Subject.Ref := Ref;
   Result.Subject.Path := Rel;
+  { The effect class, so the class-wide grant can match - the same fix the other
+    two file-ask builders needed. }
+  if AWrite then
+    Result.Subject.Bucket := abWrite
+  else
+    Result.Subject.Bucket := abRead;
+  Result.Subject.Outside := False;
   Params := nil;
   SetLength(Params, 1);
   Params[0] := Rel;
   Result.Subject.Params := Params;
-  SetLength(Result.Options, 1);
-  Result.Options[0] := MakeOption(Ref, 'once', 'allow once', False, nil, False);
-  SetLength(Result.Options, Length(Result.Options) + 1);
-  Result.Options[High(Result.Options)] := MakeOption(Ref, 'exact',
-    'always this exact operation', True, Params, False);
+  { The shared vocabulary, so this builder can no longer drift from the other
+    two. Extension scopes for reads as well; `dir_ext` omitted at the root. }
+  AddOnceOption(Result);
+  AddAllowOptions(Result, Ref, Params);
   Dir := DirOfRelative(Rel);
   if Dir = '' then
-    Caption := 'always in the workspace'
+    AddPathOption(Result, 'dir', 'always in the workspace', Ref, '', '')
   else
-    Caption := 'always in ' + Dir + '/';
-  SetLength(Result.Options, Length(Result.Options) + 1);
-  Result.Options[High(Result.Options)] := MakeOption(Ref, 'dir', Caption, True,
-    nil, True);
-  Result.Options[High(Result.Options)].Rule.Directory := Dir;
-  if AWrite and (ExtOfRelative(Rel) <> '') then
+    AddPathOption(Result, 'dir', 'always in ' + Dir + '/', Ref, Dir, '');
+  Ext := ExtOfRelative(Rel);
+  if Ext <> '' then
   begin
-    Ext := ExtOfRelative(Rel);
-    SetLength(Result.Options, Length(Result.Options) + 1);
-    Result.Options[High(Result.Options)] := MakeOption(Ref, 'ext',
-      'always .' + Ext + ' files', True, nil, True);
-    Result.Options[High(Result.Options)].Rule.Extension := Ext;
-    SetLength(Result.Options, Length(Result.Options) + 1);
-    Result.Options[High(Result.Options)] := MakeOption(Ref, 'dir_ext',
-      'always .' + Ext + ' files in ' + Dir + '/', True, nil, True);
-    Result.Options[High(Result.Options)].Rule.Directory := Dir;
-    Result.Options[High(Result.Options)].Rule.Extension := Ext;
+    AddPathOption(Result, 'ext', 'always .' + Ext + ' files', Ref, '', Ext);
+    if Dir <> '' then
+      AddPathOption(Result, 'dir_ext',
+        'always .' + Ext + ' files in ' + Dir + '/', Ref, Dir, Ext);
   end;
-  SetLength(Result.Options, Length(Result.Options) + 1);
-  Result.Options[High(Result.Options)] := MakeOption(Ref, 'any',
-    'always ' + Ref, True, nil, True);
+  AddConfinedBucketOption(Result, AWrite);
 end;
 
 function TBuiltinShell.BuildAsks(const ACall: TShellCall): TApprovalAskArray;

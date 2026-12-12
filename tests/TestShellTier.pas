@@ -286,22 +286,48 @@ end;
 procedure TShellTierTest.TestAskShapeMatchesRunCommand;
 var
   OutText: string;
+  Keys: string;
+  I: Integer;
+
+  function Has(const AKey: string): Boolean;
+  var
+    K: Integer;
+  begin
+    Result := False;
+    for K := 0 to High(FApproval.Asked[0].Options) do
+      if FApproval.Asked[0].Options[K].Key = AKey then
+        Exit(True);
+  end;
+
 begin
   AssertTrue('ran', RunTier('cat a.txt', OutText));
   AssertEquals('one ask', 1, Length(FApproval.Asked));
   AssertEquals('ref', 'file:read', FApproval.Asked[0].Subject.Ref);
   AssertEquals('path', 'a.txt', FApproval.Asked[0].Subject.Path);
-  AssertEquals('a read offers no ext scope', 4,
-    Length(FApproval.Asked[0].Options));
-  AssertEquals('once', 'once', FApproval.Asked[0].Options[0].Key);
-  AssertEquals('exact', 'exact', FApproval.Asked[0].Options[1].Key);
-  AssertEquals('exact persists', True, FApproval.Asked[0].Options[1].Persists);
-  AssertEquals('exact params', 'a.txt',
-    FApproval.Asked[0].Options[1].Rule.Params[0]);
-  AssertEquals('exact rule ref', 'file:read',
-    FApproval.Asked[0].Options[1].Rule.Ref);
-  AssertEquals('dir', 'dir', FApproval.Asked[0].Options[2].Key);
-  AssertEquals('any', 'any', FApproval.Asked[0].Options[3].Key);
+  { The shape now comes from the shared builders, so it cannot drift from the
+    command tool's file ask. Asserted by PRESENCE, not by position: the order is
+    SortOptionsByRisk's business, and pinning it here made the test brittle. }
+  Keys := '';
+  for I := 0 to High(FApproval.Asked[0].Options) do
+    Keys := Keys + FApproval.Asked[0].Options[I].Key + ' ';
+  AssertTrue('once: ' + Keys, Has('once'));
+  AssertTrue('exact: ' + Keys, Has('exact'));
+  AssertTrue('dir: ' + Keys, Has('dir'));
+  AssertTrue('a read now offers ext too: ' + Keys, Has('ext'));
+  AssertTrue('and the confined bucket: ' + Keys, Has('bucket_read'));
+  { `exact` carries this path and persists. }
+  for I := 0 to High(FApproval.Asked[0].Options) do
+    if FApproval.Asked[0].Options[I].Key = 'exact' then
+    begin
+      AssertTrue('exact persists', FApproval.Asked[0].Options[I].Persists);
+      AssertEquals('exact params', 'a.txt',
+        FApproval.Asked[0].Options[I].Rule.Params[0]);
+      AssertEquals('exact rule ref', 'file:read',
+        FApproval.Asked[0].Options[I].Rule.Ref);
+    end;
+  { The effect class is set, so the bucket option can actually match. }
+  AssertEquals('subject carries its class', Ord(abRead),
+    Ord(FApproval.Asked[0].Subject.Bucket));
 end;
 
 procedure TShellTierTest.TestGateDenial;
