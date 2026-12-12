@@ -548,45 +548,10 @@ var
       Result := '';
   end;
 
-  { A path grant: empty params with AnyParams, plus the directory/extension. }
-  procedure AddPathOption(const AKey, ACaption: string; const ADir,
-    AExt: string);
-  var
-    Opt: TApprovalOption;
-  begin
-    Opt := Default(TApprovalOption);
-    Opt.Key := AKey;
-    Opt.Caption := ACaption;
-    Opt.Persists := True;
-    Opt.Rule := DefaultApprovalRule(aeAllow);
-    Opt.Rule.Ref := ARef;
-    Opt.Rule.AnyParams := True;
-    Opt.Rule.Directory := ADir;
-    Opt.Rule.Extension := AExt;
-    SetLength(Ask.Options, Length(Ask.Options) + 1);
-    Ask.Options[High(Ask.Options)] := Opt;
-  end;
-
-  procedure AddOption(const AKey, ACaption: string; APersists: Boolean;
-    const AOptionParams: TApprovalParams; AAny: Boolean);
-  var
-    Opt: TApprovalOption;
-  begin
-    Opt := Default(TApprovalOption);
-    Opt.Key := AKey;
-    Opt.Caption := ACaption;
-    Opt.Persists := APersists;
-    Opt.Rule := DefaultApprovalRule(aeAllow);
-    Opt.Rule.Ref := ARef;
-    Opt.Rule.Params := AOptionParams;
-    Opt.Rule.AnyParams := AAny;
-    SetLength(Ask.Options, Length(Ask.Options) + 1);
-    Ask.Options[High(Ask.Options)] := Opt;
-  end;
-
+  { The local AddPathOption / AddOption pair is gone: the shared builders in
+    HildiApproval own the vocabulary now, so this file no longer has its own copy. }
 var
   Dir, Ext: string;
-  WriteShaped: Boolean;
 begin
   AError := '';
   if FService = nil then
@@ -602,22 +567,35 @@ begin
   Ask.Subject.Path := APath;
   Dir := DirOfPath(APath);
   Ext := ExtOfPath(APath);
-  { Extension scoping is offered for write-shaped effects only (asking "allow
-    editing all .md anywhere" is meaningful; "reading all .md" is not). }
-  WriteShaped := (ARef = 'file:write') or (ARef = 'file:edit');
-  AddOption('once', 'allow once', False, nil, False);
-  AddOption('exact', 'always this exact operation', True, AParams, False);
-  if Dir = '' then
-    AddPathOption('dir', 'always in the workspace', '', '')
+  { THE EFFECT CLASS, exactly as the command tool's file ask now carries it.
+    Without this the subject is abNone, BucketCovers refuses to cover it, and the
+    "always allow reads/writes in workspace" option could not match - the same
+    bug, in the second file-ask builder. }
+  if ARef = 'file:write' then
+    Ask.Subject.Bucket := abWrite
+  else if ARef = 'file:edit' then
+    Ask.Subject.Bucket := abWrite
   else
-    AddPathOption('dir', 'always in ' + Dir + '/', Dir, '');
-  if WriteShaped then
+    Ask.Subject.Bucket := abRead;
+  Ask.Subject.Outside := False;
+  AddOnceOption(Ask);
+  AddAllowOptions(Ask, ARef, AParams);
+  if Dir = '' then
+    AddPathOption(Ask, 'dir', 'always in the workspace', ARef, '', '')
+  else
+    AddPathOption(Ask, 'dir', 'always in ' + Dir + '/', ARef, Dir, '');
+  { Extension scopes for reads too, matching the command tool: the operator sees
+    one shape regardless of direction. `dir_ext` is omitted at the workspace
+    root, where it resolves to `ext`. }
+  if Ext <> '' then
   begin
-    AddPathOption('ext', 'always .' + Ext + ' files', '', Ext);
-    AddPathOption('dir_ext', 'always .' + Ext + ' files in ' + Dir + '/',
-      Dir, Ext);
+    AddPathOption(Ask, 'ext', 'always .' + Ext + ' files', ARef, '', Ext);
+    if Dir <> '' then
+      AddPathOption(Ask, 'dir_ext',
+        'always .' + Ext + ' files in ' + Dir + '/', ARef, Dir, Ext);
   end;
-  AddOption('any', 'always ' + ARef, True, nil, True);
+  { The retired `any` option's job is done by the class-wide bucket. }
+  AddConfinedBucketOption(Ask, Ask.Subject.Bucket = abWrite);
   SetLength(Asks, 1);
   Asks[0] := Ask;
   if not FService.Resolve(Asks, Batch) then

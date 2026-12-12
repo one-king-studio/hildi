@@ -92,7 +92,7 @@ type
     procedure TestGlobMatchMatcher;
     procedure TestExactAllowPersists;
     procedure TestWriteAskOffersPathOptions;
-    procedure TestReadAskOmitsExtensionScoping;
+    procedure TestReadAskOffersExtensionScoping;
     procedure TestGlobAskScopesOnTheDirectoryNotThePattern;
     procedure TestAskCarriesTheSubjectPath;
     { File Tools v2, Phase 1. }
@@ -678,17 +678,23 @@ begin
   AssertTrue('any', FApproval.HasOption('any'));
 end;
 
-procedure TFileToolTest.TestReadAskOmitsExtensionScoping;
+procedure TFileToolTest.TestReadAskOffersExtensionScoping;
 var
   Res, Err: string;
 begin
-  { A read-shaped ask offers no extension scoping. }
-  WriteRaw(Full('a.md'), 'hi');
+  { A read now offers the SAME shape as a write, extension scopes included. It
+    used to omit them, which meant reads and writes asked differently for no
+    reason - and made the option list depend on direction rather than on what the
+    operator is being asked. See Approval_Dialog_Scenarios.md, Scenarios 1-2. }
+  WriteRaw(Full('src/a.md'), 'hi');
   AssertTrue('read', FTool.ReadFile(
-    Args(['path', 'a.md', 'reason', 'r']), Res, Err));
+    Args(['path', 'src/a.md', 'reason', 'r']), Res, Err));
   AssertTrue('dir', FApproval.HasOption('dir'));
-  AssertFalse('no ext', FApproval.HasOption('ext'));
-  AssertFalse('no dir_ext', FApproval.HasOption('dir_ext'));
+  AssertTrue('ext', FApproval.HasOption('ext'));
+  AssertTrue('dir_ext', FApproval.HasOption('dir_ext'));
+  { And the class-wide grant, so a read can be allowed wholesale in the
+    workspace like any other effect. }
+  AssertTrue('confined bucket', FApproval.HasOption('bucket_read'));
 end;
 
 procedure TFileToolTest.TestGlobAskScopesOnTheDirectoryNotThePattern;
@@ -872,15 +878,24 @@ var
   Res, Err: string;
 begin
   { A multi-file replace is a write-shaped ask scoped on the glob's leading
-    directory, so one dir/dir_ext grant covers the whole batch. }
+    directory, so one `dir` grant covers the whole batch.
+
+    NO ext option: the path here is a DIRECTORY (`src`), which has no extension.
+    The old code offered one anyway - the caption read "always . files" and the
+    rule carried an empty extension, so it could never match anything. Guarded
+    now: an extension scope appears only when there IS an extension. }
   WriteRaw(Full('src/a.pas'), 'x');
   AssertTrue('search-replace', FTool.SearchReplace(
     Args(['glob', 'src/*.pas', 'pattern', 'x', 'replacement', 'y',
       'reason', 'r']), Res, Err));
   AssertEquals('scopes on the directory', 'src', FApproval.LastPath);
   AssertTrue('offers dir', FApproval.HasOption('dir'));
-  AssertTrue('offers ext', FApproval.HasOption('ext'));
-  AssertTrue('offers dir_ext', FApproval.HasOption('dir_ext'));
+  AssertFalse('no ext for a directory path', FApproval.HasOption('ext'));
+  AssertFalse('no dir_ext either', FApproval.HasOption('dir_ext'));
+  { The class-wide grant is still offered: a directory-scoped write is exactly
+    what "allow writes in workspace" covers. }
+  AssertTrue('offers the confined bucket',
+    FApproval.HasOption('bucket_write'));
 end;
 
 procedure TFileToolTest.TestJsonReadAndPointer;
