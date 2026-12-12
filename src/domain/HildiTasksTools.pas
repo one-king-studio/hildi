@@ -220,13 +220,8 @@ begin
   Ask.Summary := 'task: ' + AOp + ' ' + OneLine(ATitle);
   Ask.Reason := AReason;
   Ask.Subject.Ref := 'task:moderate';
-  SetLength(Ask.Options, 1);
-  Ask.Options[0] := Default(TApprovalOption);
-  Ask.Options[0].Key := 'once';
-  Ask.Options[0].Caption := 'allow this once';
-  Ask.Options[0].Persists := False;
-  Ask.Options[0].Rule := DefaultApprovalRule(aeAllow);
-  Ask.Options[0].Rule.Ref := 'task:moderate';
+  { The shared pair: a task moderation is grantable like any other operation. }
+  AddAllowOptions(Ask, 'task:moderate', nil);
   SetLength(Asks, 1);
   Asks[0] := Ask;
   Batch := Default(TApprovalBatchResult);

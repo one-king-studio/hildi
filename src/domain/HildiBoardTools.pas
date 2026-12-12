@@ -181,13 +181,9 @@ begin
   Ask.Summary := 'board: ' + AOp + ' ' + OneLine(ATitle);
   Ask.Reason := AReason;
   Ask.Subject.Ref := 'board:moderate';
-  SetLength(Ask.Options, 1);
-  Ask.Options[0] := Default(TApprovalOption);
-  Ask.Options[0].Key := 'once';
-  Ask.Options[0].Caption := 'allow this once';
-  Ask.Options[0].Persists := False;
-  Ask.Options[0].Rule := DefaultApprovalRule(aeAllow);
-  Ask.Options[0].Rule.Ref := 'board:moderate';
+  { The shared pair. Hand-building a lone `once` meant a board moderation could
+    never be granted durably, so every one prompted again. }
+  AddAllowOptions(Ask, 'board:moderate', nil);
   SetLength(Asks, 1);
   Asks[0] := Ask;
   Batch := Default(TApprovalBatchResult);

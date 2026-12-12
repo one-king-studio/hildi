@@ -894,7 +894,6 @@ var
   Ask: TApprovalAsk;
   Asks: TApprovalAskArray;
   Batch: TApprovalBatchResult;
-  Opt: TApprovalOption;
   Reason, ReasonErr, ParamsJson, CallParams, ResultJson: string;
 begin
   AResult := '';
@@ -907,15 +906,10 @@ begin
     Ask.Reason := Reason;
     Ask.Subject.Ref := ATool.Ref;
     Ask.Subject.Params := nil;
-    Opt := Default(TApprovalOption);
-    Opt.Key := 'once';
-    Opt.Caption := 'allow once';
-    Opt.Persists := False;
-    Opt.Rule := DefaultApprovalRule(aeAllow);
-    Opt.Rule.Ref := ATool.Ref;
-    Opt.Rule.AnyParams := True;
-    SetLength(Ask.Options, 1);
-    Ask.Options[0] := Opt;
+    { The shared pair, not a hand-rolled `once`. Offering only `once` meant an
+      MCP tool prompted EVERY time forever - no grant could ever cover it, which
+      for a chatty server is the worst possible place to have no durable answer. }
+    AddAllowOptions(Ask, ATool.Ref, nil);
     SetLength(Asks, 1);
     Asks[0] := Ask;
     if not FApproval.Resolve(Asks, Batch) then

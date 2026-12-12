@@ -203,6 +203,33 @@ procedure SortOptionsByRisk(var AAsk: TApprovalAsk);
 function FindOption(const AAsk: TApprovalAsk; const AKey: string;
   out AOption: TApprovalOption): Boolean;
 
+{ --- SHARED OPTION VOCABULARY ------------------------------------------
+  Every ask producer used to hand-roll its own option list, which is how one set
+  of concepts drifted into five vocabularies whose captions disagree ("allow
+  once" / "allow this once" / "allow this operation"). These builders are the ONE
+  place an option is constructed, so a key, a caption and the rule it persists
+  are decided once and cannot drift apart again.
+  See docs/features/Tool_Approvals/Approval_Dialog_Scenarios.md. }
+
+{ `once` - the narrowest answer, never persisted. Every ask offers it. }
+procedure AddOnceOption(var AAsk: TApprovalAsk);
+{ The plain pair for a ref with no path semantics: `exact` (these params) and
+  `any` (any params). For tools whose granularity is the call itself. }
+procedure AddAllowOptions(var AAsk: TApprovalAsk; const ARef: string;
+  const AParams: TApprovalParams);
+{ A path-shaped grant: empty params with AnyParams, plus directory/extension.
+  ASubtree False makes it that directory only. }
+procedure AddPathOption(var AAsk: TApprovalAsk; const AKey, ACaption,
+  ARef, ADir, AExt: string; ASubtree: Boolean = True);
+{ The confined class-wide grant for one direction - "in workspace". }
+procedure AddConfinedBucketOption(var AAsk: TApprovalAsk; AWrite: Boolean);
+{ The unconfined (YOLO-tier) grant for an outside subject. }
+procedure AddAllBucketOption(var AAsk: TApprovalAsk; ABucket: TApprovalBucket);
+{ The whole outside-access list: once / exact "only" / dir "under" / any. One
+  shape wherever the question "may I work out there?" is asked. }
+procedure AddOutsideAccessOptions(var AAsk: TApprovalAsk; const ARef,
+  APath: string);
+
 type
   { In-memory store for tests and the no-database fallback. }
   TMemoryApprovalStore = class(TInterfacedObject, IApprovalStore)
@@ -514,6 +541,131 @@ begin
     end;
   AOption := Default(TApprovalOption);
   Result := False;
+end;
+
+{ --- shared option builders --------------------------------------------- }
+
+{ Append an option. The single construction site; every builder below funnels
+  through it, so key/caption/rule wiring is written once. }
+procedure AppendOption(var AAsk: TApprovalAsk; const AKey, ACaption: string;
+  APersists: Boolean; const ARule: TApprovalRule);
+var
+  Opt: TApprovalOption;
+begin
+  Opt := Default(TApprovalOption);
+  Opt.Key := AKey;
+  Opt.Caption := ACaption;
+  Opt.Persists := APersists;
+  Opt.Rule := ARule;
+  SetLength(AAsk.Options, Length(AAsk.Options) + 1);
+  AAsk.Options[High(AAsk.Options)] := Opt;
+end;
+
+function AllowRule(const ARef: string; AAny: Boolean): TApprovalRule;
+begin
+  Result := DefaultApprovalRule(aeAllow);
+  Result.Ref := ARef;
+  Result.AnyParams := AAny;
+end;
+
+procedure AddOnceOption(var AAsk: TApprovalAsk);
+begin
+  { Never persisted: one call, no record. The narrowest answer, so it leads. }
+  AppendOption(AAsk, 'once', 'allow once', False, DefaultApprovalRule(aeAllow));
+end;
+
+procedure AddAllowOptions(var AAsk: TApprovalAsk; const ARef: string;
+  const AParams: TApprovalParams);
+var
+  R: TApprovalRule;
+begin
+  AddOnceOption(AAsk);
+  R := AllowRule(ARef, False);
+  R.Params := AParams;
+  { The caption names the OPERATION, not the ref: "always this operation" reads
+    the same on a subagent, an MCP tool and a board write, which is the point. }
+  AppendOption(AAsk, 'exact', 'always this operation', True, R);
+  AppendOption(AAsk, 'any', 'always ' + ARef, True, AllowRule(ARef, True));
+end;
+
+procedure AddPathOption(var AAsk: TApprovalAsk; const AKey, ACaption,
+  ARef, ADir, AExt: string; ASubtree: Boolean);
+var
+  R: TApprovalRule;
+begin
+  R := AllowRule(ARef, True);
+  R.Directory := ADir;
+  R.Extension := AExt;
+  R.ExactDirectory := not ASubtree;
+  AppendOption(AAsk, AKey, ACaption, True, R);
+end;
+
+procedure AddConfinedBucketOption(var AAsk: TApprovalAsk; AWrite: Boolean);
+var
+  R: TApprovalRule;
+begin
+  R := DefaultApprovalRule(aeAllow);
+  R.Ref := '';
+  if AWrite then
+  begin
+    R.Bucket := abWrite;
+    AppendOption(AAsk, 'bucket_write',
+      'always allow writes in workspace', True, R);
+  end
+  else
+  begin
+    R.Bucket := abRead;
+    AppendOption(AAsk, 'bucket_read',
+      'always allow reads in workspace', True, R);
+  end;
+end;
+
+procedure AddAllBucketOption(var AAsk: TApprovalAsk; ABucket: TApprovalBucket);
+var
+  R: TApprovalRule;
+  Key, Caption: string;
+begin
+  R := DefaultApprovalRule(aeAllow);
+  R.Ref := '';
+  R.Bucket := ABucket;
+  case ABucket of
+    abReadAll:
+      begin
+        Key := 'bucket_read_all';
+        Caption := 'always allow READS ANYWHERE (any command that only reads)';
+      end;
+    abWriteAll:
+      begin
+        Key := 'bucket_write_all';
+        Caption := 'always allow WRITES ANYWHERE (any command that writes)';
+      end;
+    abReadWriteAll:
+      begin
+        Key := 'bucket_rw_all';
+        Caption := 'always allow READS AND WRITES ANYWHERE';
+      end;
+  else
+    Exit;                       { not an *All bucket: nothing to offer }
+  end;
+  AppendOption(AAsk, Key, Caption, True, R);
+end;
+
+procedure AddOutsideAccessOptions(var AAsk: TApprovalAsk; const ARef,
+  APath: string);
+var
+  R: TApprovalRule;
+begin
+  { Vocabulary B. The SAME list whether the outside access came from an operand,
+    a redirect target or a cd target, so the question never changes shape. }
+  AddOnceOption(AAsk);
+  R := AllowRule(ARef, False);
+  SetLength(R.Params, 1);
+  R.Params[0] := APath;
+  AppendOption(AAsk, 'exact', 'always allow ' + APath + ' only', True, R);
+  AddPathOption(AAsk, 'dir', 'always allow paths under ' +
+    ExtractFileDir(APath), ARef, ExtractFileDir(APath), '', True);
+  AppendOption(AAsk, 'any', 'always allow any path outside the workspace',
+    True, AllowRule(ARef, True));
 end;
 
 { --- TMemoryApprovalStore ----------------------------------------------- }
