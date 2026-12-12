@@ -658,17 +658,17 @@ begin
     abReadAll:
       begin
         Key := 'bucket_read_all';
-        Caption := 'always allow READS ANYWHERE (any command that only reads)';
+        Caption := 'always reads anywhere (any command that only reads)';
       end;
     abWriteAll:
       begin
         Key := 'bucket_write_all';
-        Caption := 'always allow WRITES ANYWHERE (any command that writes)';
+        Caption := 'always writes anywhere (any command that writes)';
       end;
     abReadWriteAll:
       begin
         Key := 'bucket_rw_all';
-        Caption := 'always allow READS AND WRITES ANYWHERE';
+        Caption := 'always reads and writes anywhere';
       end;
   else
     Exit;                       { not an *All bucket: nothing to offer }
@@ -690,6 +690,13 @@ begin
   AppendOption(AAsk, 'exact', 'always allow ' + APath + ' only', True, R);
   AddPathOption(AAsk, 'dir', 'always allow paths under ' +
     ExtractFileDir(APath), ARef, ExtractFileDir(APath), '', True);
+  { Widen one level upward. `cd /tmp/scratch` usually means "let me work in
+    /tmp", so the parent's subtree is often the answer the operator wants - and
+    it keeps the grant a PATH grant rather than a special case. }
+  if ExtractFileDir(ExtractFileDir(APath)) <> ExtractFileDir(APath) then
+    AddPathOption(AAsk, 'dir_parent', 'always allow paths under ' +
+      ExtractFileDir(ExtractFileDir(APath)), ARef,
+      ExtractFileDir(ExtractFileDir(APath)), '', True);
   AppendOption(AAsk, 'any', 'always allow any path outside the workspace',
     True, AllowRule(ARef, True));
 end;

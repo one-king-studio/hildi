@@ -17,7 +17,7 @@ Scenarios 1–4 and 10.
 
 | # | Key | Read caption | Write caption | Rule |
 | --- | --- | --- | --- | --- |
-| 1 | `once` | allow once | allow once | none — one call |
+| 1 | `once` | just once | just once | none — one call |
 | 2 | `exact` | always this exact operation | always this exact operation | this ref, these params |
 | 3 | `dir` | always in `<dir>`/ | always in `<dir>`/ | this file tool, that directory |
 | 4 | `ext` | always `.pas` files | always `.md` files | this file tool, that extension |
@@ -40,10 +40,16 @@ Scenarios 7 and 8.
 
 | # | Key | Caption | Rule |
 | --- | --- | --- | --- |
-| 1 | `once` | allow once | none |
+| 1 | `once` | just once | none |
 | 2 | `exact` | always allow `<path>` only | that path, not below it |
 | 3 | `dir` | always allow paths under `<dir>` | subtree |
-| 4 | `any` | always allow any path outside the workspace | every outside path |
+| 4 | `dir_parent` | always allow paths under `<parent>` | the parent's subtree |
+| 5 | `any` | always allow any path outside the workspace | every outside path |
+
+Option 4 widens one level upward, which is often what the operator wants: `cd
+/tmp/scratch` usually means "let me work in `/tmp`", not "in this one leaf". It
+grants the PARENT's subtree, so it is strictly wider than 3 and still narrower
+than 5.
 
 ---
 
@@ -57,7 +63,7 @@ read src/main.pas
 
 | # | Caption |
 | --- | --- |
-| 1 | allow once |
+| 1 | just once |
 | 2 | always this exact operation |
 | 3 | always in `src/` |
 | 4 | always `.pas` files |
@@ -78,7 +84,7 @@ touch src/notes.md
 
 | # | Caption |
 | --- | --- |
-| 1 | allow once |
+| 1 | just once |
 | 2 | always this exact operation |
 | 3 | always in `src/` |
 | 4 | always `.md` files |
@@ -99,7 +105,7 @@ touch README.txt
 
 | # | Caption |
 | --- | --- |
-| 1 | allow once |
+| 1 | just once |
 | 2 | always this exact operation |
 | 3 | always in the workspace |
 | 4 | always `.txt` files |
@@ -127,7 +133,7 @@ group:
 
 | # | Caption | Offered when |
 | --- | --- | --- |
-| 1 | allow once | always |
+| 1 | just once | always |
 | 2 | always these exact files | always |
 | 3 | always in `src/` | every path shares the directory |
 | 4 | always `.pas` files | every path shares the extension |
@@ -149,11 +155,11 @@ make check
 
 | # | Caption |
 | --- | --- |
-| 1 | allow once |
+| 1 | just once |
 | 2 | always this exact command |
 | 3 | always `make check ...` *(only when the first operand is not a flag)* |
 | 4 | always `make` with any arguments |
-| 5 | always allow READS AND WRITES *(only for a read+write command)* |
+| 5 | always allow reads and writes *(only for a read+write command)* |
 
 *Unchanged.*
 
@@ -169,13 +175,13 @@ grep -rn TODO .
 
 | # | Caption |
 | --- | --- |
-| 1 | allow once |
+| 1 | just once |
 | 2 | always this exact command |
 | 3 | always `grep -rn ...` *(only when the first operand is not a flag)* |
 | 4 | always `grep` with any arguments |
-| 5 | always allow READS (any command that only reads) |
+| 5 | always allow reads (any command that only reads) |
 
-*Unchanged.* A write-only command shows `always allow WRITES` instead.
+*Unchanged.* A write-only command shows `always allow writes` instead.
 
 ---
 
@@ -189,20 +195,21 @@ cat /etc/hosts
 
 | # | Caption |
 | --- | --- |
-| 1 | allow once |
+| 1 | just once |
 | 2 | always allow `/etc/hosts` only |
 | 3 | always allow paths under `/etc` |
 | 4 | always allow any path outside the workspace |
 
 **Ask 2 — the command.** As Scenario 6, except the bucket is the `*All` tier:
 
-| # | Caption |
+| Command class | Caption |
 | --- | --- |
-| 5 | always allow READS ANYWHERE (any command that only reads) |
+| reads only | always allow reads anywhere (any command that only reads) |
+| writes only | always allow writes anywhere (any command that writes) |
+| reads and writes | always allow reads and writes anywhere |
 
-A write reaching outside offers `always allow WRITES ANYWHERE`; a read+write,
-`always allow READS AND WRITES ANYWHERE`. The confined bucket is never offered
-here — it could not match an outside subject.
+The confined bucket is never offered here — it could not match an outside
+subject.
 
 This Vocabulary B list is used for **every** outside access — operand, redirect
 target, or `cd` destination — so the question is identical wherever it arises.
@@ -220,16 +227,19 @@ ask.
 
 | # | Caption |
 | --- | --- |
-| 1 | allow once |
+| 1 | just once |
 | 2 | always allow `/tmp` only |
 | 3 | always allow paths under `/tmp` |
-| 4 | always allow any path outside the workspace |
+| 4 | always allow paths under `/` |
+| 5 | always allow any path outside the workspace |
 
 **Ask 2 — the command.** As Scenario 5.
 
 *Changed:* replaces the three-option set (`this directory only` / `and below` /
-`its parent and below`). Option 2 is the old *only*, option 3 the old *and
-below*. **"Parent and below" has no equivalent** — question 2.
+`its parent and below`) with Vocabulary B, which carries the same three ideas plus
+`any`. Option 2 is the old *only*, 3 the old *and below*, 4 the old *parent and
+below* — now expressed as its parent's subtree, so it stays a path grant rather
+than a special case.
 
 Once granted, a later command wholly inside that directory **skips** Ask 1 and
 shows only its file-effect ask.
@@ -247,7 +257,7 @@ grant would be a guess.
 
 | # | Caption |
 | --- | --- |
-| 1 | allow once |
+| 1 | just once |
 | 2 | always this exact command |
 | 3 | always `./scripts/deploy.sh ...` *(only when the first operand is not a flag)* |
 | 4 | always `deploy.sh` with any arguments |
@@ -267,7 +277,7 @@ cd build && rm -rf *
 
 | # | Caption |
 | --- | --- |
-| 1 | allow once |
+| 1 | just once |
 | 2 | always this exact operation |
 | 3 | always in `build/` |
 | 4 | always `.log` files *(when the targets share an extension)* |
@@ -294,18 +304,24 @@ the segment that changed directory.
    captions.
 6. **`dir_parent` retired** unless question 2 says otherwise.
 
-## Questions — please confirm
+## Decisions — confirmed
 
-1. **Scenario 3 keeps `dir` but drops `dir_ext`.** Agreed, or show all six even
-   when two are identical?
-2. **"Parent and below" is lost** from Scenario 8 — add back as a fifth entry, or
-   leave Vocabulary B at four?
-3. **Option 6's wording** — "always allow reads in workspace" / "always allow
-   writes in workspace". Right tone and length?
-4. **Scenarios 5, 6, 9 still shout** `READS` / `WRITES` / `ANYWHERE`. Tone those
-   down for consistency?
-5. **Two dialogs for one command** (7 and 8) — keep separate, or batch into one
-   dialog with sections?
+1. **Scenario 3 keeps `dir` and drops `dir_ext`.** ✅ As drafted — never offer a
+   scope that is identical to another entry.
+2. **"Parent and below" returns** to Vocabulary B as a fifth entry. ✅
+3. **Option 6's wording:** "always allow reads in workspace" / "always allow
+   writes in workspace". ✅
+4. **Tone down the shouting.** `READS` / `WRITES` / `ANYWHERE` become plain case
+   throughout — see the revised Vocabulary A/B and Scenarios 5–7 above.
+5. **Batch a command's asks into ONE dialog**, not one dialog per ask. Rules:
+   - **Deny denies the whole command** — one refusal ends it, no prompting for
+     the rest.
+   - **Approve steps to the next ask** until every ask for the command has been
+     approved. So the operator answers a sequence within one stable dialog rather
+     than watching it reflow.
+
+Both #2 and #5 are now requirements; the sections above have been updated to
+match.
 
 ## How to mark this up
 
