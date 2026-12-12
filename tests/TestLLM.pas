@@ -41,11 +41,23 @@ type
     function MakeClient(out AFake: TFakeTransport;
       const AModel, AKey: string): TLLMClient;
     function UserRequest(const AText: string): TChatRequest;
+    { The fixed conversation the golden pins: a system turn, a user turn, an
+      assistant tool call and its tool result. The last two are the shapes a
+      naive rewrite of content into parts breaks first. }
+    function GoldenConversation: TChatRequest;
+    function SendGolden(out ABody: string): Boolean;
+    function GoldenPath: string;
+    function GoldenExpected: string;
   protected
     procedure TearDown; override;
   published
     procedure TestConfigResolutionPrefersExplicit;
     procedure TestConfigResolutionReadsEnvironment;
+    { Phase 0 of Attachments: the text-only request body is pinned byte for
+      byte, so every later phase has to prove it paid nothing. }
+    procedure TestTextOnlyRequestBodyMatchesGolden;
+    procedure TestGoldenGoesRedOnAReorderedKey;
+    procedure TestGoldenGoesRedOnAnAddedField;
     { Request parameters: absent means omitted, never a sentinel. }
     procedure TestNoParameterKeysByDefault;
     procedure TestTemperatureZeroIsSent;
@@ -234,6 +246,157 @@ begin
   AssertEquals('model from env', 'env-model', R.Model);
   AssertEquals('key from env', 'env-key', R.ApiKey);
   AssertEquals('default endpoint', DefaultLLMEndpoint, R.Endpoint);
+end;
+
+{ --- Phase 0: the text-only request body is pinned ----------------------- }
+
+function TLLMClientTest.GoldenConversation: TChatRequest;
+var
+  M: TChatMessage;
+begin
+  Result := Default(TChatRequest);
+  SetLength(Result.Messages, 4);
+
+  M := Default(TChatMessage);
+  M.Role := crSystem;
+  M.Content := 'You are a careful coding agent.';
+  Result.Messages[0] := M;
+
+  M := Default(TChatMessage);
+  M.Role := crUser;
+  M.Content := 'What is in the widget snapshot?';
+  Result.Messages[1] := M;
+
+  M := Default(TChatMessage);
+  M.Role := crAssistant;
+  M.Content := '';
+  SetLength(M.ToolCalls, 1);
+  M.ToolCalls[0].Id := 'call_abc123';
+  M.ToolCalls[0].Name := 'shell';
+  M.ToolCalls[0].Arguments := '{"command":"ls"}';
+  Result.Messages[2] := M;
+
+  { Populated on purpose: ToolName/ToolOk/DurationMs are display/audit metadata
+    that must NEVER reach the provider. Leaving them zero would make the golden
+    blind to exactly the leak it should catch. }
+  M := Default(TChatMessage);
+  M.Role := crTool;
+  M.Content := 'README.md';
+  M.ToolCallId := 'call_abc123';
+  M.ToolName := 'shell';
+  M.ToolOk := True;
+  M.DurationMs := 1234;
+  Result.Messages[3] := M;
+end;
+
+function TLLMClientTest.SendGolden(out ABody: string): Boolean;
+var
+  Fake: TFakeTransport;
+  Client: TLLMClient;
+  Res: TChatResult;
+  Err: TLLMError;
+begin
+  Fake := nil;
+  Client := MakeClient(Fake,
+    'accounts/fireworks/models/llama-v3p1-8b-instruct', 'k');
+  try
+    Fake.AddChunk(FinishFrame('stop'));
+    Fake.AddChunk(DoneFrame);
+    Result := Client.Complete(GoldenConversation, nil, Res, Err);
+    ABody := Fake.LastBody;
+  finally
+    Client.Free;
+    Fake.Free;
+  end;
+end;
+
+function TLLMClientTest.GoldenPath: string;
+begin
+  { The suite runs from the repo root (the shell corpus fixtures rely on the
+    same thing), so a repo-relative path is correct and keeps the test hermetic
+    - no locating the executable, no env var.
+
+    REGENERATING THIS FIXTURE: do not hand-edit it, and do not generate it from
+    this test. The golden is only worth anything if it was produced by code that
+    is not the code under test. Build a throwaway program that constructs
+    GoldenConversation, sends it through a TFakeTransport with
+    HILDI_LLM_* cleared from the environment, and writes Fake.LastBody with no
+    trailing newline. Then read the diff before accepting it: a changed golden
+    means the wire format moved, which is exactly what this test exists to
+    forbid. }
+  Result := 'tests/data/llm_request_textonly.json';
+end;
+
+function TLLMClientTest.GoldenExpected: string;
+var
+  F: TStringList;
+begin
+  AssertTrue('golden fixture exists: ' + GoldenPath, FileExists(GoldenPath));
+  F := TStringList.Create;
+  try
+    F.LoadFromFile(GoldenPath);
+    { The fixture is one line with no trailing newline; TStringList adds one
+      back on read, so trim to recover the exact bytes. }
+    Result := Trim(F.Text);
+  finally
+    F.Free;
+  end;
+end;
+
+procedure TLLMClientTest.TestTextOnlyRequestBodyMatchesGolden;
+var
+  Body: string;
+begin
+  AssertTrue('request sent', SendGolden(Body));
+  { Byte-for-byte, not JSON-equivalent: a reordered key or an added field is a
+    real change to what the provider receives, and json-equality hides it. }
+  AssertEquals('text-only request body is unchanged',
+    GoldenExpected, Trim(Body));
+end;
+
+procedure TLLMClientTest.TestGoldenGoesRedOnAReorderedKey;
+var
+  Body, Expected, Mutated: string;
+  P, Q: Integer;
+begin
+  { Guard the guard. The comparison above only proves something if a reordering
+    actually fails it. Mutate a real key order and assert the equality breaks. }
+  AssertTrue('request sent', SendGolden(Body));
+  Expected := GoldenExpected;
+
+  P := Pos('"model"', Body);
+  AssertTrue('body contains model', P > 0);
+  { Move "stream" ahead of "model" by rewriting the prefix. }
+  Mutated := Copy(Body, 1, P - 1) + '"stream" : true, "model"' +
+    Copy(Body, P + Length('"model"'), MaxInt);
+  Q := Pos('"model"', Mutated);
+  AssertTrue('mutation applied', Copy(Mutated, 1, Q - 1)
+    <> Copy(Expected, 1, P - 1));
+  AssertFalse('a reordered key must fail the golden comparison',
+    Mutated = Expected);
+end;
+
+procedure TLLMClientTest.TestGoldenGoesRedOnAnAddedField;
+var
+  Body, Expected, Mutated: string;
+begin
+  { The mutation Attachments will actually attempt: an extra key inside a
+    message. It must break the comparison, so Phase 1-2 cannot land one
+    silently. }
+  AssertTrue('request sent', SendGolden(Body));
+  Expected := GoldenExpected;
+
+  AssertTrue('the user turn is pinned as a bare role+content pair',
+    Pos('{ "role" : "user", "content" : "What is in the widget snapshot?" }',
+      Body) > 0);
+  AssertTrue('no parts key in a text-only message', Pos('"parts"', Body) = 0);
+
+  Mutated := StringReplace(Body,
+    '"content" : "What is in the widget snapshot?"',
+    '"content" : "What is in the widget snapshot?", "parts" : []', []);
+  AssertTrue('mutation applied', Mutated <> Body);
+  AssertFalse('an added message field must fail the golden comparison',
+    Mutated = Expected);
 end;
 
 { --- request parameters -------------------------------------------------- }
