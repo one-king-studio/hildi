@@ -211,8 +211,12 @@ function FindOption(const AAsk: TApprovalAsk; const AKey: string;
   are decided once and cannot drift apart again.
   See docs/features/Tool_Approvals/Approval_Dialog_Scenarios.md. }
 
-{ `once` - the narrowest answer, never persisted. Every ask offers it. }
+{ `just once` - the narrowest answer, never persisted. Every ask offers it, but a
+  producer does not have to add it: EnsureOnceOption does so centrally. }
 procedure AddOnceOption(var AAsk: TApprovalAsk);
+{ Guarantee a `just once` option is present (idempotent). Called by the service
+  before every prompt, so no producer can offer an ask with no narrow escape. }
+procedure EnsureOnceOption(var AAsk: TApprovalAsk);
 { The plain pair for a ref with no path semantics: `exact` (these params) and
   `any` (any params). For tools whose granularity is the call itself. }
 procedure AddAllowOptions(var AAsk: TApprovalAsk; const ARef: string;
@@ -570,8 +574,30 @@ end;
 
 procedure AddOnceOption(var AAsk: TApprovalAsk);
 begin
-  { Never persisted: one call, no record. The narrowest answer, so it leads. }
-  AppendOption(AAsk, 'once', 'allow once', False, DefaultApprovalRule(aeAllow));
+  { Never persisted: one call, no record. The narrowest answer, so it leads.
+
+    Producers no longer need to call this: EnsureOnceOption adds it centrally for
+    every ask that reaches a prompt, so `just once` is always available and can
+    never be forgotten or captioned differently. Kept exported for a producer
+    that builds an ask outside the service (a test, or a pre-flight preview). }
+  AppendOption(AAsk, 'once', 'just once', False, DefaultApprovalRule(aeAllow));
+end;
+
+{ GUARANTEE THE ESCAPE HATCH. Every approval offers `just once`, whether or not
+  its producer remembered to add it - so there is always a way to say yes to this
+  one call and nothing more. Called centrally before the prompt, which is the
+  only place that can promise it for every producer at once.
+
+  Idempotent: an ask that already carries a `once` option (whatever its caption)
+  is left alone rather than given a second one. }
+procedure EnsureOnceOption(var AAsk: TApprovalAsk);
+var
+  I: Integer;
+begin
+  for I := 0 to High(AAsk.Options) do
+    if AAsk.Options[I].Key = 'once' then
+      Exit;
+  AddOnceOption(AAsk);
 end;
 
 procedure AddAllowOptions(var AAsk: TApprovalAsk; const ARef: string;
@@ -903,6 +929,7 @@ begin
         lands on the tight option - and a producer that appends by accident
         cannot put a broad grant above a narrow one. }
       Sorted := AAsks[I];
+      EnsureOnceOption(Sorted);
       SortOptionsByRisk(Sorted);
       Choice := FPrompt(Sorted);
       if not Choice.Allowed then

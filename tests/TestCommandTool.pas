@@ -122,7 +122,7 @@ type
     procedure TestACommandNamingFilesOffersFileScopes;
     { All five scopes the operator asked for: exact, ext, dir, dir+ext, all. }
     procedure TestACommandAskOffersAllFiveFileScopes;
-    { Options are ordered by RISK: `allow once` first, broadest last. }
+    { Options are ordered by RISK: `just once` first, broadest last. }
     procedure TestApprovalOptionsAreOrderedByRisk;
     { A read ask highlights the COMMAND, not the redirect. }
     procedure TestTheReadAskExcludesTheRedirect;

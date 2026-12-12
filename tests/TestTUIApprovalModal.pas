@@ -437,7 +437,7 @@ begin
   Result.FocusLen := Length(AFocus);
   SetLength(Result.Options, 2);
   Result.Options[0].Key := 'once';
-  Result.Options[0].Caption := 'allow once';
+  Result.Options[0].Caption := 'just once';
   Result.Options[1].Key := 'any';
   Result.Options[1].Caption := 'always';
 end;

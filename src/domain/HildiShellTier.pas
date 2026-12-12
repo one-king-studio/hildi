@@ -368,7 +368,7 @@ begin
   Result.Subject.Ref := Ref;
   Result.Subject.Params := Args;
   SetLength(Result.Options, 3);
-  Result.Options[0] := MakeOption(Ref, 'once', 'allow once', False, nil, False);
+  Result.Options[0] := MakeOption(Ref, 'once', 'just once', False, nil, False);
   Result.Options[1] := MakeOption(Ref, 'exact', 'always this exact command',
     True, Args, False);
   Result.Options[2] := MakeOption(Ref, 'any',

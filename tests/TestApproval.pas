@@ -117,6 +117,7 @@ type
     procedure TestApprovalsMigrationRebuildsWithPathColumns;
     procedure TestStoreSuppressesDuplicates;
     procedure TestSkipApprovalsAllowsWithoutPrompting;
+    procedure TestEnsureOnceOptionIsUniversal;
     procedure TestSkipApprovalsStillHonoursADeny;
     procedure TestStoreFiltersByContext;
     procedure TestChildResolvesAgainstRootScope;
@@ -762,7 +763,7 @@ begin
     Asks[0].Subject := Subject('path:/etc/hosts', []);
     Asks[0].HasCovers := True;
     Asks[0].Covers := Subject('run_command:cat', ['/etc/hosts']);
-    Asks[0].Options := [Option('once', 'allow once', False,
+    Asks[0].Options := [Option('once', 'just once', False,
       'path:/etc/hosts', [], False)];
     AssertTrue('resolved', Svc.Resolve(Asks, Res));
     AssertEquals('still prompted', 1, Prompt.Calls);
@@ -1281,6 +1282,26 @@ begin
   finally
     Store.Free;
   end;
+end;
+
+procedure TApprovalTest.TestEnsureOnceOptionIsUniversal;
+var
+  A: TApprovalAsk;
+begin
+  { THE GUARANTEE: every approval offers `just once`, whoever produced it and
+    whether or not it remembered. Ensured centrally before the prompt, so a
+    producer cannot ship an ask with no narrow escape. }
+  A := Default(TApprovalAsk);
+  A.Summary := 'x';
+  EnsureOnceOption(A);
+  AssertEquals('one option added', 1, Length(A.Options));
+  AssertEquals('keyed once', 'once', A.Options[0].Key);
+  AssertEquals('captioned just once', 'just once', A.Options[0].Caption);
+  AssertFalse('and never persisted', A.Options[0].Persists);
+
+  { Idempotent: an ask that already has one is left alone, not given a second. }
+  EnsureOnceOption(A);
+  AssertEquals('still one option', 1, Length(A.Options));
 end;
 
 procedure TApprovalTest.TestSkipApprovalsAllowsWithoutPrompting;

@@ -589,15 +589,20 @@ var
   Batch: TApprovalBatchResult;
 
   { One option, persisted at AScope. Registered under Ref 'skill:load' with the
-    skill KEY as the parameter, so approving one skill never approves another. }
-  procedure AddOption(const AScope: TApprovalScope; const ACaption: string);
+    skill KEY as the parameter, so approving one skill never approves another.
+
+    AScope 0 means `just once`: not persisted, no scope. The dialog's narrowest
+    answer must actually be narrow - the old code persisted EVERY option, so
+    "once" quietly wrote a session-scoped rule and the skill never asked again. }
+  procedure AddOption(const AScope: TApprovalScope; const ACaption: string;
+    APersists: Boolean = True);
   var
     Opt: TApprovalOption;
   begin
     Opt := Default(TApprovalOption);
     Opt.Key := 'skill_' + ACaption;
     Opt.Caption := ACaption;
-    Opt.Persists := True;
+    Opt.Persists := APersists;
     Opt.Rule := DefaultApprovalRule(aeAllow);
     Opt.Rule.Scope := AScope;
     Opt.Rule.WorkspaceId := FWorkspaceId;
@@ -630,7 +635,10 @@ begin
   { Once is narrowest and leads, matching the dialog's risk ordering. The scoped
     grants follow: workspace is the useful default for a project skill - answer
     once and every session on that repo loads it without asking. }
-  AddOption(asSession, 'once');
+  { `just once` must not persist. The old code persisted all three, so the
+    narrowest answer quietly wrote a session rule and the skill never asked
+    again - the opposite of what its caption promised. }
+  AddOption(asSession, 'just once', False);
   AddOption(asWorkspace, 'always in this workspace');
   AddOption(asGlobal, 'always, everywhere');
 

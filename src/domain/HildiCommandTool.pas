@@ -483,7 +483,7 @@ procedure AddBucketOption(var AAsk: TApprovalAsk; const AKey, ACaption: string;
     Result[High(Result)].Subject.Outside := False;
     SetLength(Result[High(Result)].Subject.Params, 1);
     Result[High(Result)].Subject.Params[0] := LRel;
-    AddOption(Result[High(Result)], 'once', 'allow once', False, nil, False);
+    AddOption(Result[High(Result)], 'once', 'just once', False, nil, False);
     AddOption(Result[High(Result)], 'exact', 'always this exact operation',
       True, Result[High(Result)].Subject.Params, False);
     if DirOfRelative(LRel) = '' then
@@ -553,7 +553,7 @@ procedure AddBucketOption(var AAsk: TApprovalAsk; const AKey, ACaption: string;
     SetLength(Result[High(Result)].Subject.Params, Length(APaths));
     for K := 0 to High(APaths) do
       Result[High(Result)].Subject.Params[K] := APaths[K];
-    AddOption(Result[High(Result)], 'once', 'allow once', False, nil, False);
+    AddOption(Result[High(Result)], 'once', 'just once', False, nil, False);
     { The exact option names this precise set of paths - for a group it means
       "always this exact command's effects", which is what an operator grants
       after reviewing the list. }
@@ -803,7 +803,7 @@ begin
     end;
     Result[High(Result)].Subject.Params :=
       Copy(CmdArgs, 0, Length(CmdArgs));
-    AddOption(Result[High(Result)], 'once', 'allow once', False, nil, False);
+    AddOption(Result[High(Result)], 'once', 'just once', False, nil, False);
     AddOption(Result[High(Result)], 'exact', 'always this exact command', True,
       Copy(CmdArgs, 0, Length(CmdArgs)), False);    AddOption(Result[High(Result)], 'any',
       'always ' + Bin + ' with any arguments', True, nil, True);
@@ -973,7 +973,7 @@ begin
         `dir` is a Directory rule (subtree-inclusive); `any` allows every
         outside path. }
       Ref := PathRef;
-      AddOption(Result[High(Result)], 'once', 'allow once', False, nil, False);
+      AddOption(Result[High(Result)], 'once', 'just once', False, nil, False);
       AddOption(Result[High(Result)], 'exact',
         'always allow ' + Access[J].Resolved + ' only', True,
         Result[High(Result)].Subject.Params, False);
@@ -1043,7 +1043,7 @@ begin
         "Parent and below" is deliberately gone - it is an upward widening that
         `dir` (subtree) plus `any` (every outside path) already span between
         them. }
-      AddOption(Result[High(Result)], 'once', 'allow once', False, nil, False);
+      AddOption(Result[High(Result)], 'once', 'just once', False, nil, False);
       AddDirScopeOption(Result[High(Result)], 'exact',
         'always allow ' + Resolved + ' only', Resolved, False);
       AddDirScopeOption(Result[High(Result)], 'dir',
