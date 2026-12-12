@@ -184,28 +184,11 @@ begin
   Result := True;
 end;
 
-{ Adds the standard allow options (once / exact / any) to an ask. }
+{ A thin forwarder: the shared builder in HildiApproval owns the vocabulary now.
+  Kept as a local name so the two call sites below stay unchanged. }
 procedure AddAllowOptions(var AAsk: TApprovalAsk; const ARef: string);
-var
-  Opt: TApprovalOption;
-
-  procedure Add(const AKey, ACaption: string; APersists, AAny: Boolean);
-  begin
-    Opt := Default(TApprovalOption);
-    Opt.Key := AKey;
-    Opt.Caption := ACaption;
-    Opt.Persists := APersists;
-    Opt.Rule := DefaultApprovalRule(aeAllow);
-    Opt.Rule.Ref := ARef;
-    Opt.Rule.AnyParams := AAny;
-    SetLength(AAsk.Options, Length(AAsk.Options) + 1);
-    AAsk.Options[High(AAsk.Options)] := Opt;
-  end;
-
 begin
-  Add('once', 'allow once', False, False);
-  Add('exact', 'always this operation', True, False);
-  Add('any', 'always ' + ARef, True, True);
+  HildiApproval.AddAllowOptions(AAsk, ARef, nil);
 end;
 
 function ToolSpecFor(AVerb: TSubagentVerb): TToolSpec;
