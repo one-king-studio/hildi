@@ -1638,6 +1638,13 @@ begin
   AssertTrue('objective is folded in, not a section',
     Pos('DO NOT give Objective or Decisions their own sections',
       CheckpointInstruction) > 0);
+  { A workspace that already documents its goals and architecture must be
+    REFERENCED, not restated - the same rule one level up. }
+  AssertTrue('existing docs are referenced, not restated',
+    Pos('REFERENCE it instead', CheckpointInstruction) > 0);
+  AssertTrue('and names the doc kinds',
+    Pos('README, a docs/ tree, an ADR set, a roadmap',
+      CheckpointInstruction) > 0);
 end;
 
 procedure THarnessSessionTest.TestSessionPicksUpServerAddedBetweenTurns;

@@ -335,6 +335,15 @@ const
     'that lies, a test that pins old behaviour, a config that is ignored. Omit ' +
     'anything that would not actually bite. ' +
     '(5) Open threads - the remaining work, in the order you would do it. ' +
+    'MANY WORKSPACES ALREADY HAVE A COMPREHENSIVE DOCUMENT of goals, architecture, ' +
+    'invariants, status or decisions - a README, a docs/ tree, an ADR set, a ' +
+    'roadmap. If this one does, do NOT restate any of it: REFERENCE it instead, ' +
+    'by path, and say in one line what the reader will find there. Your ' +
+    'handoff carries only what is specific to THIS work and not already ' +
+    'written down - where you got to, what is left, what would trip the reader ' +
+    'up. If the existing documents are wrong or out of date in a way that ' +
+    'matters, say so, because that is exactly what the reader cannot discover ' +
+    'without wasting calls. ' +
     'DO NOT give Objective or Decisions their own sections. Fold the goal into ' +
     'one line only where it is not obvious from Start here, and mention a ' +
     'decision only where the next agent might otherwise re-litigate it. The ' +

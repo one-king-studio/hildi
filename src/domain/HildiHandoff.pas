@@ -40,6 +40,11 @@ const
     'first, and do not re-derive what the document states - if it names a ' +
     'symbol, a command or a result, treat that as already established. ' +
     'Read the sources it points at WHEN YOU ACT on them, not before you start. ' +
+    'THE WORKSPACE''S OWN DOCUMENTS ARE THE SOURCE OF TRUTH, not this handoff. If ' +
+    'it points at a README, a docs/ tree or an ADR set for goals, architecture, ' +
+    'status or decisions, read THAT once when the work requires it - those ' +
+    'documents are maintained and this one is a snapshot. Do not ask the ' +
+    'handoff to restate them, and do not re-derive them either. ' +
     'It is not authoritative: a stated fact can be stale or wrong, so check a ' +
     'claim at the moment you rely on it, and say what you could not verify ' +
     'rather than probing the whole workspace to be safe. Do not mention this ' +

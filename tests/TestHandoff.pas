@@ -65,6 +65,9 @@ begin
   AssertTrue('does not survey first', Pos('Do not survey', S) > 0);
   { And it keeps the warning: verify what you rely on, do not re-derive. }
   AssertTrue('verify when acting', Pos('WHEN YOU ACT', S) > 0);
+  { The workspace's own documents outrank the handoff, which is a snapshot. }
+  AssertTrue('the workspace docs are the source of truth',
+    Pos('SOURCE OF TRUTH', S) > 0);
 end;
 
 initialization
