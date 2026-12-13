@@ -24,9 +24,44 @@ type
     Arguments: string;
   end;
 
+  { Where an image's bytes come from. }
+  TAttachmentSource = (
+    asBlob,      // a digest into the blob store; hydrated at send time
+    asUrl        // an https URL, passed through untouched
+  );
+
+  { One image attached to a message.
+
+    This type lives in src/llm/ because it is part of the message model, but it
+    carries only a REFERENCE: `src/llm/` must never learn about SQLite, so the
+    bytes are resolved by an IImageResolver the domain supplies. That interface
+    is the seam, and it is declared below with the request. }
+  TAttachment = record
+    Source: TAttachmentSource;
+    { asBlob: lowercase hex sha256. asUrl: https URL as given. }
+    Ref: string;
+    { 'low' | 'default' | 'high' | '' (omit the field). Provider-specific;
+      unknown values are passed through, never validated here. }
+    Detail: string;
+    { Display-only, for the transcript. Unknown until the blob is read, so a
+      reference may carry 0x0. }
+    Width, Height: Integer;
+    MimeType: string;           // 'image/png', 'image/jpeg'
+  end;
+
+  TAttachmentArray = array of TAttachment;
+
   TChatMessage = record
     Role: TChatRole;
+    { The message text, and nothing else. Never decorated with a placeholder, a
+      digest, or machine noise: this is exactly what the serializer sends as
+      `content` when the message carries no attachments. }
     Content: string;
+    { Additive. Empty means "no attachments" - the pre-existing shape, and the
+      common case, which must take the identical code path. For a message with
+      no attachments the request body is byte-identical to a pre-feature build.
+      See docs/features/Attachments/Multimodal_Content_v1.SPEC.md. }
+    Attachments: TAttachmentArray;
     ToolCallId: string;
     ToolCalls: array of TChatToolCall;
     { crTool-only display/audit metadata; never sent to the provider. }
@@ -37,6 +72,21 @@ type
 
   TChatMessageArray = array of TChatMessage;
   TChatToolCallArray = array of TChatToolCall;
+
+
+  { Implemented by the DOMAIN layer and passed into the llm layer. This is what
+    keeps src/llm/ standalone: the client asks for bytes and never looks them
+    up. }
+  IImageResolver = interface
+    ['{7E3C1F42-9A55-4C0E-9E2B-1D6A5B8F0C31}']
+    { Resolve a reference to something the wire can carry: a data URI
+      ('data:image/png;base64,...') or an https URL. Returns False with a
+      human-readable reason on failure, and the request builder turns that into
+      a placeholder part - never an error, because a turn that cannot attach an
+      image and says so is better than a turn that fails. }
+    function Resolve(const AAttachment: TAttachment;
+      out AUrl, AReason: string): Boolean;
+  end;
 
   TToolSpec = record
     Name: string;
@@ -73,6 +123,10 @@ type
   TChatRequest = record
     Messages: TChatMessageArray;
     Tools: TToolSpecArray;
+    { nil is the default and means "no attachments, or fail every one to a
+      placeholder". A text-only request never calls it, so the common path pays
+      nothing for a feature it does not use. }
+    ImageResolver: IImageResolver;
   end;
 
   TChatResult = record

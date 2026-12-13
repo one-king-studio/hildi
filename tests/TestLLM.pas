@@ -58,6 +58,13 @@ type
     procedure TestTextOnlyRequestBodyMatchesGolden;
     procedure TestGoldenGoesRedOnAReorderedKey;
     procedure TestGoldenGoesRedOnAnAddedField;
+    { Phase 1 of Attachments: `Content` keeps its exact meaning. An attachment
+      must never decorate it - no placeholder, no digest, no machine noise -
+      because `Content` is exactly what the serializer sends. }
+    procedure TestAMessageWithNoAttachmentsHasNone;
+    procedure TestAnAttachmentNeverAltersContent;
+    procedure TestContentIsNeverDecoratedWithAPlaceholder;
+    procedure TestAttachmentsSurviveRecordAssignment;
     { Request parameters: absent means omitted, never a sentinel. }
     procedure TestNoParameterKeysByDefault;
     procedure TestTemperatureZeroIsSent;
@@ -400,6 +407,91 @@ begin
   AssertTrue('mutation applied', Mutated <> Body);
   AssertFalse('an added message field must fail the golden comparison',
     Mutated = Expected);
+end;
+
+{ --- Phase 1: Content keeps its meaning ---------------------------------- }
+
+procedure TLLMClientTest.TestAMessageWithNoAttachmentsHasNone;
+var
+  M: TChatMessage;
+begin
+  { The common case. A message built the way every existing caller builds one
+    must have no attachments, so the "did anyone attach something?" test costs
+    a single array-length check and can never be true by accident. }
+  M := Default(TChatMessage);
+  AssertEquals('no attachments by default', 0, Length(M.Attachments));
+end;
+
+procedure TLLMClientTest.TestAnAttachmentNeverAltersContent;
+var
+  M: TChatMessage;
+begin
+  M := Default(TChatMessage);
+  M.Role := crUser;
+  M.Content := 'What is in this screenshot?';
+  SetLength(M.Attachments, 1);
+  M.Attachments[0].Source := asBlob;
+  M.Attachments[0].Ref := 'ab12cd34';
+  M.Attachments[0].MimeType := 'image/png';
+  M.Attachments[0].Width := 1600;
+  M.Attachments[0].Height := 1000;
+
+  { Attaching is additive. If this ever fails, the design has drifted back to
+    "Content is derived from parts", which is what Amendment 1 removed. }
+  AssertEquals('content untouched by attaching',
+    'What is in this screenshot?', M.Content);
+  AssertEquals('one attachment', 1, Length(M.Attachments));
+end;
+
+procedure TLLMClientTest.TestContentIsNeverDecoratedWithAPlaceholder;
+var
+  M: TChatMessage;
+begin
+  { The defect Amendment 1 documents: an earlier draft wrote
+    '[image image/png 1600x1000 sha256:ab12…]' INTO Content. Content is exactly
+    what the serializer sends, and nothing stripped it, so the model would have
+    received machine noise as the operator's own text on every turn - re-billed
+    each time. This asserts the placeholder never returns.
+
+    A placeholder belongs on the WIRE, for an attachment that failed to
+    resolve, and only in the array form. }
+  M := Default(TChatMessage);
+  M.Role := crUser;
+  M.Content := 'describe this';
+  SetLength(M.Attachments, 1);
+  M.Attachments[0].Source := asBlob;
+  M.Attachments[0].Ref := 'ab12cd34';
+  M.Attachments[0].MimeType := 'image/png';
+
+  AssertEquals('no image marker', 0, Pos('[image', M.Content));
+  AssertEquals('no digest in content', 0, Pos('ab12cd34', M.Content));
+  AssertEquals('no sha256 marker', 0, Pos('sha256', M.Content));
+  AssertEquals('content is exactly the operator text', 'describe this', M.Content);
+end;
+
+procedure TLLMClientTest.TestAttachmentsSurviveRecordAssignment;
+var
+  A, B: TChatMessage;
+begin
+  { TChatMessage is a record copied by value all over the agent loop. A dynamic
+    array copies the reference, so an attachment list must survive the copy -
+    and an empty one must stay empty rather than becoming a dangling nil that a
+    reader treats as "one unknown attachment". }
+  A := Default(TChatMessage);
+  A.Role := crUser;
+  A.Content := 'x';
+  SetLength(A.Attachments, 2);
+  A.Attachments[0].Ref := 'first';
+  A.Attachments[1].Ref := 'second';
+
+  B := A;
+  AssertEquals('both survive the copy', 2, Length(B.Attachments));
+  AssertEquals('order preserved', 'first', B.Attachments[0].Ref);
+  AssertEquals('second preserved', 'second', B.Attachments[1].Ref);
+
+  A := Default(TChatMessage);
+  B := A;
+  AssertEquals('empty stays empty across a copy', 0, Length(B.Attachments));
 end;
 
 { --- request parameters -------------------------------------------------- }

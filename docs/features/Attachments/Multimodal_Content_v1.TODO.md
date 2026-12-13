@@ -107,15 +107,18 @@ it. SPEC Amendment 4 has the full argument. The operative consequences:
 > `Content`. `Content` is the text, always. Attachments are a separate optional
 > list. See the SPEC's "Attachments" contract section.
 
-- [ ] **1.1** Add `TAttachmentSource`, `TAttachment`, `TAttachmentArray` to
+- [x] **1.1** Add `TAttachmentSource`, `TAttachment`, `TAttachmentArray` to
       `src/llm/LLMClient.pas`, exactly as the SPEC declares them.
-- [ ] **1.2** Add `Attachments: TAttachmentArray` to `TChatMessage`, and
+- [x] **1.2** Add `Attachments: TAttachmentArray` to `TChatMessage`, and
       `ImageResolver: IImageResolver` to `TChatRequest`. Leave every existing
       field alone. **`Content` keeps its exact current meaning.**
-- [ ] **1.3** Unit tests: a message with no attachments is byte-identical; a
+- [x] **1.3** Unit tests: a message with no attachments is byte-identical; a
       message with attachments keeps `Content` as its plain text; nothing
       writes a placeholder or a digest into `Content`.
-- [ ] **1.4** Assert the invariant directly: `Content` is never decorated.
+- [x] **1.4** Assert the invariant directly: `Content` is never decorated.
+      **DONE.** 4 tests in `TestLLM`: no attachments by default; attaching
+      never alters `Content`; no placeholder/digest/`sha256` ever appears in
+      `Content`; attachments and emptiness both survive record assignment.
 
 **Gate:** Phase 0's golden stays green untouched.
 
