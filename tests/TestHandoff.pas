@@ -68,6 +68,13 @@ begin
   { The workspace's own documents outrank the handoff, which is a snapshot. }
   AssertTrue('the workspace docs are the source of truth',
     Pos('SOURCE OF TRUTH', S) > 0);
+  { THE SAME AGENT. "Another agent" made the reader suspicious of a stranger's
+    work; it is a note the reader wrote to itself, so the same confidence in its
+    own findings applies - and the same duty to check what it got wrong. }
+  AssertTrue('framed as the reader''s own note',
+    Pos('This note is from YOU', S) > 0);
+  AssertTrue('from your past self', Pos('letter from your past self', S) > 0);
+  AssertTrue('and you established it', Pos('you established it', S) > 0);
 end;
 
 initialization

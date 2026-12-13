@@ -1613,7 +1613,7 @@ begin
     this clause the agent mirrors the repo's HANDOFF.md convention and writes one
     (observed live: the first run wrote HANDOFF_session.md). }
   AssertTrue('reply with the document',
-    Pos('Reply with the handoff document itself', CheckpointInstruction) > 0);
+    Pos('Reply with the document itself', CheckpointInstruction) > 0);
   AssertTrue('explicitly no file write',
     Pos('do not write it to a file', CheckpointInstruction) > 0);
 end;

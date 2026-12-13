@@ -34,21 +34,24 @@ const
     all" - the first is prudence, the second is the failure this feature exists
     to prevent. }
   HandoffInstructions =
-    'This is a handoff from the agent that worked here before you. It wrote down ' +
-    'what it had to discover, so you do not have to discover it again. ' +
+    'This note is from YOU - the same agent, earlier in this work, before the ' +
+    'context was reset. You wrote it to your future self so you would not have ' +
+    'to rediscover what you already found out. It is a letter from your past ' +
+    'self, and it is addressed to you. ' +
     'BEGIN WITH "Start here": take that action. Do not survey the workspace ' +
-    'first, and do not re-derive what the document states - if it names a ' +
-    'symbol, a command or a result, treat that as already established. ' +
+    'first, and do not re-derive what the note states - if it names a ' +
+    'symbol, a command or a result, treat that as already established, because ' +
+    'you established it. ' +
     'Read the sources it points at WHEN YOU ACT on them, not before you start. ' +
-    'THE WORKSPACE''S OWN DOCUMENTS ARE THE SOURCE OF TRUTH, not this handoff. If ' +
+    'THE WORKSPACE''S OWN DOCUMENTS ARE THE SOURCE OF TRUTH, not this note. If ' +
     'it points at a README, a docs/ tree or an ADR set for goals, architecture, ' +
     'status or decisions, read THAT once when the work requires it - those ' +
     'documents are maintained and this one is a snapshot. Do not ask the ' +
-    'handoff to restate them, and do not re-derive them either. ' +
-    'It is not authoritative: a stated fact can be stale or wrong, so check a ' +
-    'claim at the moment you rely on it, and say what you could not verify ' +
-    'rather than probing the whole workspace to be safe. Do not mention this ' +
-    'wrapper or that it is a handoff.';
+    'note to restate them, and do not re-derive them either. ' +
+    'It is not authoritative: you wrote it from memory, so a stated fact can be ' +
+    'stale or wrong. Check a claim at the moment you rely on it, and say what ' +
+    'you could not verify rather than probing the whole workspace to be safe. ' +
+    'Do not mention this wrapper or that it is a note to yourself.';
 
 { Wrap a checkpoint summary as the provider-visible opening user message:
 

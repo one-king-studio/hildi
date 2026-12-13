@@ -310,14 +310,20 @@ const
     if YOU needed a tool call to establish a fact, STATE IT. A handoff that makes
     the reader repeat the author's exploration has transferred nothing. }
   CheckpointInstruction =
-    'Write a handoff so another agent can START WORK in a fresh context, with no ' +
-    'memory of this session. Reply with the handoff document itself, as your ' +
+    'Write yourself a note for when you come back to this work in a fresh ' +
+    'context, with no memory of this session. It is a letter to your future ' +
+    'self, and the person reading it IS you: not a stranger, not a reviewer - ' +
+    'you, later, with none of what you know right now. So write down what you ' +
+    'will have forgotten and will need: where you left off, and exactly where to ' +
+    'begin. ' +
+    'Reply with the document itself, as your ' +
     'message - do not write it to a file, and do not use a tool to record it. ' +
     'Write the document itself, not commentary about it. ' +
     'Aim for 300 words and never exceed 600: if it is longer you are restating ' +
-    'context the reader can get in one command, and the length is the symptom. ' +
-    'THE RULE: if you needed a tool call to establish a fact, state it. The ' +
-    'reader should not have to repeat your exploration - only what you got wrong. ' +
+    'context you can get in one command next time, and the length is the symptom. ' +
+    'THE RULE: if you needed a tool call to establish a fact, state it. Future ' +
+    'you should not have to repeat your exploration - only to check what you got ' +
+    'wrong. ' +
     'Cover, as headed sections, in THIS order: ' +
     '(1) Start here - the concrete next action, first. Name the file and the ' +
     'symbol or function, not just the area: "add the case to X in file Y", or ' +
