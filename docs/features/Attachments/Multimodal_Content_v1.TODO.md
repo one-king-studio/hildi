@@ -47,23 +47,55 @@ just attached (name, dimensions, size, digest prefix) in the same turn. The
 image itself arrives as a `user` message the model reads at the next request —
 exactly the promotion D1 requires.
 
-### D3 — blobs are never collected in v1
+### D3 — SUPERSEDED by D4. Blobs are a working set, not an archive.
 
-Content-addressed and deduped. Deleting a message must not delete bytes another
-message still needs; refcounting or a sweep is a later feature, and a wrong one
-here loses user data.
+The original decision read: *"blobs are never collected in v1 — content-addressed
+and deduped; deleting a message must not delete bytes another message still
+needs; refcounting or a sweep is a later feature, and a wrong one here loses user
+data."*
+
+That was correct **while the store held originals**. It is wrong now. See D4.
+
+### D4 — we own the attachments; there is no byte-for-byte promise
+
+The operator keeps the original. The harness stores only the derived form, and
+it is the harness's job to make the attachment *fit the model*, not to preserve
+it. SPEC Amendment 4 has the full argument. The operative consequences:
+
+- **Originals are never written.** Read → hash → derive → release.
+- **No fidelity guarantee** to anyone, ever.
+- **Pruning is permitted** (not implemented in v1). Correctness must therefore
+  not depend on a blob existing forever: a pruned blob degrades to a named
+  placeholder, exactly like an unreadable one. A message must never become
+  unreadable because its attachment was pruned.
+- **Exact bytes are a different retrieval** — the file tools or a hex dump, not
+  this pipeline. Conflating perception with archival is what made "keep the
+  original" look necessary.
+- **Video and audio are out of scope in v1** and are transcribed, not stored:
+  video becomes sampled frames (i.e. images); audio becomes a speech codec. Both
+  need `ffmpeg`, which is installed here but **not vendored** — that breaks the
+  "one binary, no runtime" property and is a separate packaging decision.
 
 ---
 
 ## Phase 0 — the golden test first (do this before any prose design)
 
-- [ ] **0.1** Add a test that captures the current text-only request body for a
+- [x] **0.1** Add a test that captures the current text-only request body for a
       fixed conversation and compares it to a checked-in golden file.
       `FFakeTransport.LastBody` already exists and is used by
       `TestLLM`; reuse it.
-- [ ] **0.2** Confirm it fails if you reorder a key or add a field.
-- [ ] **0.3** This test is the acceptance criterion for "the text path pays
+      **DONE (`0e88194`).** Fixture at `tests/data/llm_request_textonly.json`,
+      538 bytes, byte-exact. Generated out-of-band by a throwaway probe, never
+      by the test.
+- [x] **0.2** Confirm it fails if you reorder a key or add a field.
+      **DONE.** Two guard tests, both verified against a real mutation of the
+      serializer (`"parts": "MUTANT"` in the messages loop). The mutation also
+      exposed that the test binary did not depend on `$(LLM_SRCS)` — fixed in
+      `d8f5362`.
+- [x] **0.3** This test is the acceptance criterion for "the text path pays
       nothing". Every later phase must leave it green with **no golden update**.
+      **Standing rule.** The fixture also pins that `ToolName`/`ToolOk`/
+      `DurationMs` never reach the wire, since they are populated in it.
 
 > Doing this first is deliberate. The SPEC's central promise is that the common
 > case does not move; a test written after the change can only describe what the
@@ -71,31 +103,46 @@ here loses user data.
 
 ## Phase 1 — the message model (additive, no behaviour change)
 
-- [ ] **1.1** Add `TContentPartKind`, `TImageSourceKind`, `TImageSource`,
-      `TContentPart`, `TContentPartArray` to `src/llm/LLMClient.pas`, exactly as
-      the SPEC declares them.
-- [ ] **1.2** Add `Parts: TContentPartArray` to `TChatMessage`. Leave every
-      existing field alone.
-- [ ] **1.3** Add the helper that builds `Content` from the `cpText` parts, and
-      the assertion that nothing assigns both independently. The SPEC's
-      invariant: **empty `Parts` ⇒ text-only ⇒ identical to today.**
-- [ ] **1.4** Unit tests: a message with no parts is byte-identical; a message
-      with text parts concatenates in order; a message with an image part keeps
-      `Content` as its text only.
+> **Amended by SPEC Amendment 1.** There is no `Parts` union and no derived
+> `Content`. `Content` is the text, always. Attachments are a separate optional
+> list. See the SPEC's "Attachments" contract section.
+
+- [ ] **1.1** Add `TAttachmentSource`, `TAttachment`, `TAttachmentArray` to
+      `src/llm/LLMClient.pas`, exactly as the SPEC declares them.
+- [ ] **1.2** Add `Attachments: TAttachmentArray` to `TChatMessage`, and
+      `ImageResolver: IImageResolver` to `TChatRequest`. Leave every existing
+      field alone. **`Content` keeps its exact current meaning.**
+- [ ] **1.3** Unit tests: a message with no attachments is byte-identical; a
+      message with attachments keeps `Content` as its plain text; nothing
+      writes a placeholder or a digest into `Content`.
+- [ ] **1.4** Assert the invariant directly: `Content` is never decorated.
+
+**Gate:** Phase 0's golden stays green untouched.
 
 **Gate:** Phase 0's golden stays green untouched.
 
 ## Phase 2 — the wire format
 
 - [ ] **2.1** In the request serializer (`src/llm/LLMClient.pas`, the `messages`
-      loop), emit `content` as a string when `Parts` is empty, and as an array
-      when it is not.
-- [ ] **2.2** Emit `{"type":"image_url","image_url":{"url":...,"detail":...}}`,
+      loop), emit `content` as a **string** when `Attachments` is empty, and as
+      an **array** when it is not.
+- [ ] **2.2** The array form leads with the text part
+      (`{"type":"text","text":Content}`), then one part per attachment, in
+      order. Emit `{"type":"image_url","image_url":{"url":...,"detail":...}}`,
       omitting `detail` when `''`.
-- [ ] **2.3** `IImageResolver` on `TLLMRequest`; `nil` means "no resolver", and
-      every image part then degrades to a placeholder — **never an error**.
-- [ ] **2.4** Tests: array shape matches Fireworks' documented example exactly;
-      a missing resolver produces a placeholder part, not a raise.
+- [ ] **2.3** A failed resolve becomes a placeholder **text part** in the array,
+      naming the reason — **never an error**, and never a change to `Content`.
+- [ ] **2.4** `ImageResolver` on `TChatRequest`; `nil` means no resolver, so
+      every attachment degrades to a placeholder.
+- [ ] **2.5** Tests: array shape matches Fireworks' documented example exactly;
+      string form is byte-identical for a text-only message; a missing resolver
+      produces a placeholder part, not a raise.
+
+> **Compatibility baseline, do not relitigate:** `string` whenever there are no
+> attachments. `string` is accepted by every OpenAI-compatible endpoint; array
+> support is verified only for Fireworks. Making every request an array would
+> change the wire format for every text-only session and would require editing
+> the Phase 0 golden — which is the exact signal that the change is wrong.
 
 **Gate:** `llm-standalone` still builds. **`src/llm/` must not learn about the
 store** — the resolver is the seam and nothing else.
@@ -107,8 +154,13 @@ store** — the resolver is the seam and nothing else.
       (approvals-unique-includes-bucket), and the next free was **26**. Verify
       against `src/domain/HildiStoreMigrations.pas` immediately before landing:
       `grep -oE 'Version := [0-9]+' | sort -n | tail -1`.
-      Table: `blobs (digest TEXT PRIMARY KEY, mime TEXT, data BLOB,
-      width INTEGER, height INTEGER, bytes INTEGER, created_at)`.
+      Tables: **BOTH** `blobs (digest TEXT PRIMARY KEY, mime TEXT, data BLOB,
+      bytes INTEGER, metadata TEXT CHECK (json_valid(metadata)), orig_digest,
+      orig_mime, orig_bytes, orig_metadata, optimized INTEGER, created_at)`
+      **and** `attachments (message_id, position, source, ref, local_path,
+      detail, created_at)` with `PRIMARY KEY (message_id, position)`.
+      They may share one migration version or take two; either way the ceiling
+      moves by one or two.
       A duplicate version is skipped **silently** — no error, no failing test.
 - [ ] **3.2** `TBlobStore` in the domain, as the SPEC declares it. `Put` is
       idempotent by digest; `Get` is for one request and callers must not retain.
@@ -119,15 +171,92 @@ store** — the resolver is the seam and nothing else.
       `TestMigrationVersionsAreUniqueAndContiguous` already exists and will
       catch a collision, but add the new version to its expectations if needed.
 
+## Phase 3b — size limits and rescaling (Amendment 2)
+
+> **Verified before specing, not assumed.** A throwaway probe against FPC 3.3.1
+> decoded a 1920×1080 PNG, downscaled it to 1024×576 (66.6% of the bytes),
+> re-encoded it, and rejected a garbage file with a catchable
+> `FPImageException`. `fcl-image` resolves from the default unit path — **no
+> Makefile change**.
+
+- [ ] **3b.1** New unit `src/domain/HildiImages.pas`: sniff mime from **magic
+      bytes** (not the extension), read dimensions, decode, rescale, re-encode.
+      Kept separate from `HildiBlobs` so the store stays about bytes and the
+      codec about pixels.
+- [ ] **3b.2** Three limits, three behaviours:
+      - byte cap (default 8 MB) → **reject** `beTooLarge`
+      - `max_long_side` (default 1568 px) → **rescale**
+      - output byte target (default 1 MB) → **rescale**, then re-check
+- [ ] **3b.3** **Rescale at attach time, before the blob is written.** Not at
+      send time: the digest must identify the exact stored bytes, and rescaling
+      per turn would redo the work on every request.
+- [ ] **3b.4** `Put` never rewrites image content. One digest, one byte
+      sequence. A different optimization is a new blob with a new digest.
+- [ ] **3b.4a** **One table (Amendment 5, superseding Amendment 3).**
+      `blobs` holds only the **optimized** bytes, plus the original's facts on
+      the same row: `orig_digest`, `orig_mime`, `orig_bytes`, `orig_metadata`,
+      and `optimized` (0 = stored as-is). A blob derives from
+      exactly one original, so it is one fact with two sides — not two tables.
+- [ ] **3b.4b** `ByOriginalDigest` is an indexed lookup on `orig_digest`, so a
+      repeat attach skips decode+rescale. No `policy` key: a stored blob derived
+      under an older policy is a different optimization, not a wrong one, and no
+      fidelity is promised (D4).
+- [ ] **3b.4c** Tests: same file twice ⇒ one `blobs` row **and no decode on the
+      second** (decode counter, not timing); `blobs.digest` = sha256 of what
+      `Get` returns and `orig_digest` = sha256 of the input, different for an
+      optimized blob; two different originals optimizing to identical bytes
+      share one row and each keeps its own `attachments.local_path`;
+      `optimized = 0` implies `data` equals the input bytes.
+- [ ] **3b.5** Reject a header claiming enormous dimensions **before**
+      allocation — a small PNG can declare a decompression bomb.
+- [ ] **3b.6** Use `extinterpolation` filters for downscale quality, not the
+      probe's nearest-neighbour loop (fast, but poor on photographs).
+- [ ] **3b.7** Tests: oversized-by-dimension is rescaled and the **stored**
+      dimensions equal the rescaled ones; the digest equals the sha256 of the
+      **stored** bytes (rehash what `Get` returns); above-cap rejected with
+      nothing written; bomb header rejected pre-allocation; 4-byte "PNG"
+      rejected; GIF and JPEG round-trip, not only PNG; attaching the same
+      oversized image twice yields one blob.
+
+> **`image/webp` is refused in v1.** `fcl-image` has no WebP reader (verified),
+> so a WebP could be stored but never rescaled or dimension-checked — every
+> limit above would silently not apply. Refusing is honest; accepting would be
+> a false guarantee.
+
 ## Phase 4 — the resolver (the domain side of the seam)
 
-- [ ] **4.1** `TStoreImageResolver` implementing `IImageResolver`: `isBlob` reads
-      the blob and base64-encodes to a data URI; `isUrl` passes through.
+- [ ] **4.1** `TStoreImageResolver` implementing `IImageResolver`: `asBlob` reads
+      the blob and base64-encodes to a data URI; `asUrl` passes through.
 - [ ] **4.2** On failure return `False` with a human reason — the wire layer
-      turns that into a placeholder naming the digest and dimensions.
-- [ ] **4.3** Test: a blob-backed source hydrates to `data:image/png;base64,…`;
+      turns that into a placeholder part naming the digest and dimensions.
+- [ ] **4.3** Test: a blob-backed attachment hydrates to `data:image/png;base64,…`;
       a missing blob yields a placeholder part in the built request, and the
       request still sends.
+
+## Phase 4b — persistence (was missing from the plan)
+
+> The SPEC specifies this (data flow steps 4 and 7, plus "a stored message
+> reloaded from the store reconstructs its attachments"). The original TODO
+> never scheduled it — `message_parts` appeared zero times. Without this phase,
+> attachments survive **within** a session (the in-memory conversation store
+> keeps `TChatMessage` values) and vanish on reload: the bytes remain in
+> `blobs` and the text in `content`, but the reference is gone, so the model
+> stops seeing the image. Phase 6's "never silently dropped" is violated by
+> omission.
+
+- [ ] **4b.1** `HildiStore.Append` writes one `attachments` row per attachment,
+      in order, `position` 0..n.
+- [ ] **4b.2** Reconstruct `Attachments` on load. **There are SIX message-row
+      decode sites** in `HildiStore.pas` — find them with
+      `grep -n 'Rec.Role := TMessageRole' src/domain/HildiStore.pas` (currently
+      2756, 3582, 3657, 3719, 3783, 3866). Reconstructing in one and not the
+      others gives a session that reloads correctly in the TUI and wrongly in
+      the agent.
+- [ ] **4b.3** Bulk-load attachments for a page of messages (one query, grouped
+      by `message_id`) — not one query per message.
+- [ ] **4b.4** Tests: round trip with an attachment → reference intact, bytes
+      not inlined; text-only round trip → empty attachment list; a message with
+      two attachments → order preserved.
 
 ## Phase 5 — the tool (the convenience)
 
@@ -177,9 +306,17 @@ store** — the resolver is the seam and nothing else.
 - **Migration versions are a shared mutable resource.** Two lanes have collided
   twice. v25 is the next free number *today*; re-check before landing.
 - **`TChatMessage` has many readers.** Chat view, FTS, store, transcript. Do not
-  change what `Content` means — additive `Parts` only.
+  change what `Content` means — additive `Attachments` only. `Content` is the
+  text and nothing else: no placeholder, no digest, no machine noise.
 - **Do not inline bytes in `messages.content`.** Every turn re-bills the whole
   context; `TTokenUsage` already had to widen to `Int64`.
+- **A broken test binary looks green.** `hildi-tests` did not depend on
+  `$(LLM_SRCS)` until `d8f5362`, so any `src/llm/` edit tested stale code.
+  Fixed — but the rule stands: if `make test` does not spend time compiling, the
+  binary you just tested is not the code you just wrote. Verify by mutation.
+- **`file_edit` has silently no-op'd in this workspace.** After any edit to a
+  doc or test, grep the file for what you added. A reported success is not a
+  write.
 - **A test that cannot fail is not evidence.** Verify the golden and each
   placeholder test by mutation before trusting them.
 - **Register fields by construction** if the TUI snapshot exporter uses `TForm`:
@@ -187,5 +324,13 @@ store** — the resolver is the seam and nothing else.
 
 ## Not in v1
 
-Video (`cpVideo` is named in the enum and refused), `mm_file://`, blob GC,
-multi-image-per-message optimisation, provider-specific `max_long_side_pixel`.
+- `mm_file://`, multi-image-per-message optimisation, provider-specific
+  `max_long_side_pixel`.
+- **A pruning policy.** Permitted by D4, deliberately not implemented: pick a
+  retention rule only once real disk growth is measured. What matters now is
+  that nothing *depends* on a blob living forever.
+- **Video and audio.** Transcribe, never store the master: video becomes sampled
+  frames (ordinary image attachments), audio becomes a speech codec. Both need
+  `ffmpeg`, which is installed here but **not vendored** — that is a packaging
+  decision (optional external tool, or vendored libraries) before any code.
+  Images need no external binary: `fcl-image` ships with FPC.
