@@ -272,19 +272,19 @@ store** — the resolver is the seam and nothing else.
 
 ## Phase 5 — the tool (the convenience)
 
-- [ ] **5.1** `attach_image {path, detail?}` — reads the file, sniffs the mime
+- [x] **5.1** `attach_image {path, detail?}` — reads the file, sniffs the mime
       from the magic bytes (not the extension), decodes the PNG/JPEG header for
       width/height, `Put`s the blob, and returns an **immediate text
       acknowledgement**: name, dimensions, size, digest prefix.
-- [ ] **5.2** The tool does **not** put an image in its result. It records the
+- [x] **5.2** The tool does **not** put an image in its result. It records the
       digest on the turn so the harness can promote it (D1/D2).
-- [ ] **5.3** `TAgentLoop` promotes pending attachments into a `user` message at
+- [x] **5.3** `TAgentLoop` promotes pending attachments into a `user` message at
       the next request boundary — one place, adjacent to where `FinishCall`
       appends tool results.
-- [ ] **5.4** Tests: a real PNG round-trips to a `user` message with one image
+- [x] **5.4** Tests: a real PNG round-trips to a `user` message with one image
       part; a missing file fails as a readable tool error; a 4-byte "png" is
       rejected as unsupported rather than stored.
-- [ ] **5.5** **Bounds:** refuse above a configured cap with a clear message.
+- [x] **5.5** **Bounds:** refuse above a configured cap with a clear message.
       The SPEC's risk section names context blowout as the main hazard.
 
 ## Phase 6 — never silently dropped

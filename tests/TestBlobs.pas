@@ -9,7 +9,7 @@ interface
 uses
   Classes, SysUtils, fpcunit, testregistry,
   HildiStore, HildiBlobs, HildiSQLITE, HildiHash, HildiImageResolver,
-  HildiSession, LLMClient, HildiImages, Math;
+  HildiSession, LLMClient, HildiImages, Math, HildiAgent;
 
 type
   TBlobStoreTest = class(TTestCase)
@@ -20,6 +20,7 @@ type
     function TableExists(const AName: string): Boolean;
     function Png(const AMarker: string): string;
     function TinyPng: string;
+    function WriteTemp(const AName, AData: string): string;
     { Append one user message carrying AAtts, then reload the session. The
       round trip is what proves persistence, so both tests share it. }
     function RoundTripMessage(
@@ -59,6 +60,13 @@ type
     procedure TestAnOversizedImageIsRescaled;
     procedure TestGarbageIsUnsupported;
     procedure TestWebpIsNotSniffed;
+    { Phase 5: the attach_image tool. It acknowledges in text and QUEUES the
+      attachment - it must never put an image in the tool result. }
+    procedure TestAttachImageStoresAndAcknowledges;
+    procedure TestAttachImageDoesNotPutAnImageInTheResult;
+    procedure TestAttachImageMissingFileIsAReadableError;
+    procedure TestAttachImageRejectsGarbage;
+    procedure TestAttachImageWithoutAStoreIsUnavailable;
   end;
 
 implementation
@@ -599,6 +607,113 @@ begin
     { A 1x1 image cannot meaningfully shrink further; refusing is acceptable,
       but it must be a clean refusal with a reason, not a crash. }
     AssertTrue('refusal has a reason', Err <> ieNone);
+end;
+
+{ --- Phase 5: the attach_image tool --------------------------------------- }
+
+{ Write APng bytes to a temp file and return its path. }
+function TBlobStoreTest.WriteTemp(const AName: string; const AData: string): string;
+var
+  Fs: TFileStream;
+begin
+  Result := IncludeTrailingPathDelimiter(FDir) + AName;
+  Fs := TFileStream.Create(Result, fmCreate);
+  try
+    if Length(AData) > 0 then
+      Fs.WriteBuffer(AData[1], Length(AData));
+  finally
+    Fs.Free;
+  end;
+end;
+
+procedure TBlobStoreTest.TestAttachImageStoresAndAcknowledges;
+var
+  Path, Res, Err: string;
+  Ok: Boolean;
+begin
+  Path := WriteTemp('attach.png', TinyPng);
+  BuiltinTools.Blobs := FBlobs;
+  BuiltinTools.PendingAttachments := nil;
+  try
+    Ok := BuiltinTools.AttachImage('{"path":"' + Path + '"}', Res, Err);
+    AssertTrue('attached: ' + Err, Ok);
+    AssertTrue('acknowledgement names the file', Pos('attach.png', Res) > 0);
+    AssertTrue('names the dimensions', Pos('1x1', Res) > 0);
+    AssertTrue('names the digest', Pos('sha256:', Res) > 0);
+    AssertEquals('queued for promotion', 1,
+      Length(BuiltinTools.PendingAttachments));
+    AssertTrue('queued a blob reference',
+      BuiltinTools.PendingAttachments[0].Ref <> '');
+  finally
+    BuiltinTools.PendingAttachments := nil;
+    BuiltinTools.Blobs := nil;
+  end;
+end;
+
+procedure TBlobStoreTest.TestAttachImageDoesNotPutAnImageInTheResult;
+var
+  Path, Res, Err: string;
+begin
+  { The load-bearing rule (SPEC D1/D2): a TOOL RESULT cannot carry an image -
+    only a user message can. The result is text; the picture is promoted later.
+    If this ever fails, the design has drifted back to putting bytes where the
+    wire will not take them. }
+  Path := WriteTemp('noimage.png', TinyPng);
+  BuiltinTools.Blobs := FBlobs;
+  BuiltinTools.PendingAttachments := nil;
+  try
+    AssertTrue('attached', BuiltinTools.AttachImage(
+      '{"path":"' + Path + '"}', Res, Err));
+    AssertEquals('no data uri in the result', 0, Pos('data:image', Res));
+    AssertEquals('no base64 payload in the result', 0, Pos('base64', Res));
+    AssertTrue('just a short acknowledgement', Length(Res) < 200);
+  finally
+    BuiltinTools.PendingAttachments := nil;
+    BuiltinTools.Blobs := nil;
+  end;
+end;
+
+procedure TBlobStoreTest.TestAttachImageMissingFileIsAReadableError;
+var
+  Res, Err: string;
+begin
+  BuiltinTools.Blobs := FBlobs;
+  try
+    AssertFalse('fails', BuiltinTools.AttachImage(
+      '{"path":"/nope/does-not-exist.png"}', Res, Err));
+    AssertTrue('says the file is missing', Pos('no such file', Err) > 0);
+  finally
+    BuiltinTools.Blobs := nil;
+  end;
+end;
+
+procedure TBlobStoreTest.TestAttachImageRejectsGarbage;
+var
+  Path, Res, Err: string;
+begin
+  { A 4-byte "png" must be refused as unsupported rather than stored: the
+    extension is operator input, the magic bytes are the truth. }
+  Path := WriteTemp('bogus.png', 'PNGX');
+  BuiltinTools.Blobs := FBlobs;
+  try
+    AssertFalse('refused', BuiltinTools.AttachImage(
+      '{"path":"' + Path + '"}', Res, Err));
+    AssertTrue('names the problem', Pos('not a supported image', Err) > 0);
+  finally
+    BuiltinTools.Blobs := nil;
+  end;
+end;
+
+procedure TBlobStoreTest.TestAttachImageWithoutAStoreIsUnavailable;
+var
+  Res, Err: string;
+begin
+  { No blob store means nowhere to put bytes. Reporting that is better than a
+    tool that appears to work and silently drops the image. }
+  BuiltinTools.Blobs := nil;
+  AssertFalse('unavailable', BuiltinTools.AttachImage('{"path":"x.png"}',
+    Res, Err));
+  AssertTrue('explains why', Pos('not available', Err) > 0);
 end;
 
 initialization

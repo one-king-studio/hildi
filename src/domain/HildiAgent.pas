@@ -12,7 +12,11 @@ uses
   Classes, SysUtils, SyncObjs,
   AsyncBase, AsyncScheduler,
   LLMClient, HildiSession,
-  HildiAmbient, HildiWrap;
+  HildiAmbient, HildiWrap,
+  { For TBlobStore, which TBuiltinTools exposes so an installer can wire it in
+    before the registry is built. The image CODEC stays in the implementation
+    uses: the interface needs the type, not the fcl-image dependency. }
+  HildiBlobs;
 
 type
   { The outcome of one LLM request, for the audit/metrics seam. }
@@ -543,10 +547,45 @@ const
     'Use the provided tools when they help answer the user.' + LineEnding +
     LineEnding + UserInstructions;
 
+type
+  { The built-in tool handlers. Exported so an installer can wire the blob
+    store before the registry is built, and so a test can drive a handler
+    directly - which is the only way to assert what a tool RESULT contains
+    without standing up a whole loop. }
+  TBuiltinTools = class
+  public
+    { Injected before the registry is built. nil means attach_image is not
+      available, which is honest: without a store there is nowhere to put bytes,
+      and a tool that appeared to work but dropped the image would be worse than
+      no tool at all. FIELDS FIRST - Pascal does not allow a field after a
+      method in the same visibility section. }
+    Blobs: TBlobStore;
+    { Attachments produced by tools this turn, waiting to be promoted into a user
+      message. The loop drains this, so it never crosses a turn boundary. }
+    PendingAttachments: TAttachmentArray;
+    function GetSystemTime(const AArgumentsJson: string;
+      out AResult: string; out AError: string;
+      AObserver: TToolObserver = nil): Boolean;
+    { Read an image file, optimize it, store it, and ACKNOWLEDGE IN TEXT.
+
+      The result deliberately does NOT contain the image. A tool result cannot
+      carry one - only a user message can (SPEC D1) - so the tool reports what it
+      stored and appends the attachment to PendingAttachments, which the loop
+      promotes into a user message at the next request boundary (D2). One code
+      path, and no dependence on unverified provider behaviour. }
+    function AttachImage(const AArgumentsJson: string;
+      out AResult: string; out AError: string;
+      AObserver: TToolObserver = nil): Boolean;
+  end;
+
+var
+  BuiltinTools: TBuiltinTools;
+
 implementation
 
 uses
-  DateUtils, fpjson, jsonparser;
+  DateUtils, fpjson, jsonparser, StrUtils,
+  HildiImages, HildiHash;
 
 type
   { Loop-private: the response accumulated across continuation requests. It is
@@ -560,12 +599,6 @@ type
 
   { Owns the built-in tool handlers. A singleton because TToolHandler is an
     "of object" method pointer that must outlive the registry. }
-  TBuiltinTools = class
-  public
-    function GetSystemTime(const AArgumentsJson: string;
-      out AResult: string; out AError: string;
-      AObserver: TToolObserver = nil): Boolean;
-  end;
 
   { The shared state for one fan-out: the results (indexed by call) and the
     countdown the join waits on. Owned by ExecuteToolCalls for the run. }
@@ -602,8 +635,6 @@ type
     procedure Run;
   end;
 
-var
-  BuiltinTools: TBuiltinTools;
 
 function AgentError(ACode: TLLMErrorCode;
   const AMessage, ADetail: string): TLLMError;
@@ -619,6 +650,161 @@ begin
 end;
 
 { --- TBuiltinTools ------------------------------------------------------ }
+
+
+{ A human size for the acknowledgement: "84 KB", not "86016". The model only
+  needs order of magnitude, and an operator reading the transcript needs it at a
+  glance. }
+function HumanSize(ABytes: Integer): string;
+begin
+  if ABytes >= 1024 * 1024 then
+    Result := Format('%.1f MB', [ABytes / (1024 * 1024)])
+  else if ABytes >= 1024 then
+    Result := Format('%.0f KB', [ABytes / 1024])
+  else
+    Result := IntToStr(ABytes) + ' B';
+end;
+
+function TBuiltinTools.AttachImage(const AArgumentsJson: string;
+  out AResult: string; out AError: string;
+  AObserver: TToolObserver = nil): Boolean;
+var
+  Data: TJSONData;
+  Root: TJSONObject;
+  Path, Detail, Raw, Optimized, Mime, MetaJson, Reason, Name: string;
+  Info: TImageInfo;
+  Limits: TImageLimits;
+  Changed: Boolean;
+  ImgErr: TImageError;
+  Ref: TBlobRef;
+  BlobErr: TBlobError;
+  A: TAttachment;
+  Fs: TFileStream;
+begin
+  AResult := '';
+  AError := '';
+  Result := False;
+
+  if Blobs = nil then
+  begin
+    AError := 'image attachments are not available in this session';
+    Exit;
+  end;
+
+  Path := '';
+  Detail := '';
+  Data := nil;
+  try
+    try
+      Data := GetJSON(AArgumentsJson);
+    except
+      AError := 'arguments are not valid JSON';
+      Exit;
+    end;
+    if Data is TJSONObject then
+    begin
+      Root := TJSONObject(Data);
+      Path := Root.Get('path', '');
+      Detail := Root.Get('detail', '');
+    end;
+  finally
+    Data.Free;
+  end;
+
+  if Path = '' then
+  begin
+    AError := 'path is required';
+    Exit;
+  end;
+
+  { Read the file. A missing file is an ordinary tool error the model can act
+    on, not an exception. }
+  if not FileExists(Path) then
+  begin
+    AError := 'no such file: ' + Path;
+    Exit;
+  end;
+  Raw := '';
+  try
+    Fs := TFileStream.Create(Path, fmOpenRead);
+    try
+      if Fs.Size > 0 then
+      begin
+        SetLength(Raw, Fs.Size);
+        Fs.ReadBuffer(Raw[1], Fs.Size);
+      end;
+    finally
+      Fs.Free;
+    end;
+  except
+    on E: Exception do
+    begin
+      AError := 'could not read ' + Path + ': ' + E.Message;
+      Exit;
+    end;
+  end;
+
+  { Optimize BEFORE storing: the digest must identify exactly the bytes that are
+    kept, and rescaling per turn would redo the work on every request. }
+  Limits := DefaultImageLimits;
+  if not Optimize(Raw, Limits, Optimized, Info, Changed, ImgErr) then
+  begin
+    case ImgErr of
+      ieTooLarge: AError := 'image is too large (limit ' +
+        IntToStr(Limits.MaxBytes) + ' bytes)';
+      ieDimensionsTooLarge: AError := 'image dimensions are implausibly large';
+      ieUnsupportedType: AError := 'not a supported image (png, jpeg or gif)';
+    else
+      AError := 'image could not be decoded';
+    end;
+    Exit;
+  end;
+
+  Mime := Info.MimeType;
+  { The facts about what was STORED, as JSON - the metadata column is generic
+    because `data` is a generic blob. }
+  MetaJson := Format('{"width":%d,"height":%d}', [Info.Width, Info.Height]);
+
+  { One digest for what is kept, one for what arrived. They differ whenever the
+    image was rescaled, and ByOriginalDigest uses the second to skip the work on
+    a repeat attach. }
+  if not Blobs.Put(Optimized, Mime, MetaJson,
+    Sha256Hex(Raw), Length(Raw),
+    Format('{"width":%d,"height":%d}', [Info.Width, Info.Height]),
+    Ref, BlobErr) then
+  begin
+    case BlobErr of
+      beTooLarge: AError := 'image is too large to store';
+      beUnsupportedType: AError := 'unsupported image type: ' + Mime;
+    else
+      AError := 'could not store the image';
+    end;
+    Exit;
+  end;
+
+  { Queue the attachment for promotion into a user message at the next request
+    boundary. It does NOT ride this tool result: only user messages can carry an
+    image (SPEC D1). }
+  A := Default(TAttachment);
+  A.Source := asBlob;
+  A.Ref := Ref.Digest;
+  A.Detail := Detail;
+  A.Width := Info.Width;
+  A.Height := Info.Height;
+  A.MimeType := Mime;
+  SetLength(PendingAttachments, Length(PendingAttachments) + 1);
+  PendingAttachments[High(PendingAttachments)] := A;
+
+  { A TEXT acknowledgement, so the model can reason about what it just attached
+    in the same turn: name, dimensions, size, and enough digest to identify it. }
+  Name := ExtractFileName(Path);
+  AResult := Format('attached %s (%dx%d%s, %s, sha256:%s)', [
+    Name, Info.Width, Info.Height,
+    IfThen(Changed, Format(' resized from %d bytes', [Length(Raw)]), ''),
+    HumanSize(Length(Optimized)),
+    Copy(Ref.Digest, 1, 12)]);
+  Result := True;
+end;
 
 function TBuiltinTools.GetSystemTime(const AArgumentsJson: string;
   out AResult: string; out AError: string;
@@ -758,6 +944,27 @@ begin
   Spec.Description := 'Return the current UTC time as an ISO 8601 timestamp.';
   Spec.ParametersJson := '{"type":"object","properties":{},"required":[]}';
   ATools.Add(Spec, BuiltinTools.GetSystemTime);
+
+  { Only offered when a blob store is wired. A tool that appeared to work and
+    then dropped the image would be worse than no tool at all. }
+  if BuiltinTools.Blobs <> nil then
+  begin
+    Spec := Default(TToolSpec);
+    Spec.Name := 'attach_image';
+    Spec.Description :=
+      'Attach an image file (png, jpeg or gif) so you can SEE it. Returns a ' +
+      'text acknowledgement with the dimensions and size; the image itself is ' +
+      'delivered to you in the next turn. Oversized images are resized ' +
+      'automatically. Use this when the operator points you at a screenshot, ' +
+      'diagram or rendered widget.';
+    Spec.ParametersJson :=
+      '{"type":"object","properties":{' +
+      '"path":{"type":"string","description":"path to the image file"},' +
+      '"detail":{"type":"string","enum":["low","default","high"],' +
+      '"description":"how much detail the model sees; higher costs more tokens"' +
+      '}},"required":["path"]}';
+    ATools.Add(Spec, BuiltinTools.AttachImage);
+  end;
 end;
 
 { --- tool reason -------------------------------------------------------- }
@@ -1356,6 +1563,32 @@ var
 begin
   Result := Default(TChatRequest);
   Result.Messages := FStore.Messages;
+
+  { PROMOTE pending attachments. A tool cannot put an image in its result - only
+    a user message can carry one (SPEC D1) - so `attach_image` acknowledges in
+    text and leaves the attachment here, and the loop delivers the picture as a
+    user message at the next request boundary (D2).
+
+    Built HERE, on the way out, and never persisted: like the context fragment
+    and the volatile tail, this is request-only. That keeps the stored history
+    one assistant message and the prefix byte-stable.
+
+    The list is drained so an attachment is sent once per tool call, not on
+    every subsequent request of the turn. }
+  if BuiltinTools.PendingAttachments <> nil then
+  begin
+    Msg := Default(TChatMessage);
+    Msg.Role := crUser;
+    { The text names what arrived, so the transcript reads as a sentence rather
+      than an orphaned image. 'Attached image' is deliberately plain: the model
+      already has the acknowledgement in the tool result above. }
+    Msg.Content := 'Attached image:';
+    Msg.Attachments := BuiltinTools.PendingAttachments;
+    BuiltinTools.PendingAttachments := nil;
+    N := Length(Result.Messages);
+    SetLength(Result.Messages, N + 1);
+    Result.Messages[N] := Msg;
+  end;
   { Dynamic context from the providers (the skills manifest, ...) and the
     prompt-injection guard ride the current user turn. Built here, on the way
     out, and never persisted - nothing but the loop knows the wrapper exists.
