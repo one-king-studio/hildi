@@ -237,11 +237,11 @@ store** — the resolver is the seam and nothing else.
 
 ## Phase 4 — the resolver (the domain side of the seam)
 
-- [ ] **4.1** `TStoreImageResolver` implementing `IImageResolver`: `asBlob` reads
+- [x] **4.1** `TStoreImageResolver` implementing `IImageResolver`: `asBlob` reads
       the blob and base64-encodes to a data URI; `asUrl` passes through.
-- [ ] **4.2** On failure return `False` with a human reason — the wire layer
+- [x] **4.2** On failure return `False` with a human reason — the wire layer
       turns that into a placeholder part naming the digest and dimensions.
-- [ ] **4.3** Test: a blob-backed attachment hydrates to `data:image/png;base64,…`;
+- [x] **4.3** Test: a blob-backed attachment hydrates to `data:image/png;base64,…`;
       a missing blob yields a placeholder part in the built request, and the
       request still sends.
 

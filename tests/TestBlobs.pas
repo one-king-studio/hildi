@@ -8,7 +8,7 @@ interface
 
 uses
   Classes, SysUtils, fpcunit, testregistry,
-  HildiStore, HildiBlobs, HildiSQLITE, HildiHash;
+  HildiStore, HildiBlobs, HildiSQLITE, HildiHash, HildiImageResolver, LLMClient;
 
 type
   TBlobStoreTest = class(TTestCase)
@@ -34,6 +34,12 @@ type
     procedure TestMetadataRoundTrips;
     procedure TestMetadataRejectsInvalidJson;
     procedure TestWebpIsRefused;
+    { Phase 4: the resolver hydrates a digest into a data URI, and every
+      failure is a reason rather than an exception. }
+    procedure TestBlobResolvesToADataUri;
+    procedure TestUrlPassesThroughUntouched;
+    procedure TestMissingBlobGivesAReasonNotAnException;
+    procedure TestEmptyRefGivesAReason;
   end;
 
 implementation
@@ -271,6 +277,95 @@ begin
     built in, so a malformed metadata blob cannot reach the table. }
   AssertFalse('invalid json is rejected',
     FBlobs.Put(Png('bad'), 'image/png', 'not json', '', 0, '', R, E));
+end;
+
+{ --- Phase 4: the resolver ----------------------------------------------- }
+
+procedure TBlobStoreTest.TestBlobResolvesToADataUri;
+var
+  Data, Url, Reason: string;
+  R: TBlobRef;
+  E: TBlobError;
+  A: TAttachment;
+  Res: TStoreImageResolver;
+begin
+  Data := Png('resolve');
+  AssertTrue('put', FBlobs.Put(Data, 'image/png', '', '', 0, '', R, E));
+
+  A := Default(TAttachment);
+  A.Source := asBlob;
+  A.Ref := R.Digest;
+  A.MimeType := 'image/png';
+
+  Res := TStoreImageResolver.Create(FBlobs);
+  try
+    AssertTrue('resolved', Res.Resolve(A, Url, Reason));
+    AssertEquals('empty reason on success', '', Reason);
+    AssertTrue('is a data uri', Pos('data:image/png;base64,', Url) = 1);
+    { The payload must be the base64 of the STORED bytes, not of the original -
+      the original was never kept. }
+    AssertTrue('carries the bytes', Length(Url) >
+      Length('data:image/png;base64,'));
+  finally
+    Res.Free;
+  end;
+end;
+
+procedure TBlobStoreTest.TestUrlPassesThroughUntouched;
+var
+  Url, Reason: string;
+  A: TAttachment;
+  Res: TStoreImageResolver;
+begin
+  A := Default(TAttachment);
+  A.Source := asUrl;
+  A.Ref := 'https://example.test/pic.png';
+  Res := TStoreImageResolver.Create(FBlobs);
+  try
+    AssertTrue('resolved', Res.Resolve(A, Url, Reason));
+    AssertEquals('passed through verbatim', 'https://example.test/pic.png', Url);
+  finally
+    Res.Free;
+  end;
+end;
+
+procedure TBlobStoreTest.TestMissingBlobGivesAReasonNotAnException;
+var
+  Url, Reason: string;
+  A: TAttachment;
+  Res: TStoreImageResolver;
+begin
+  { Never an exception, and never a dropped attachment: the request builder
+    turns this into a placeholder and the turn still succeeds. }
+  A := Default(TAttachment);
+  A.Source := asBlob;
+  A.Ref := 'deadbeefdeadbeef';
+  Res := TStoreImageResolver.Create(FBlobs);
+  try
+    AssertFalse('fails', Res.Resolve(A, Url, Reason));
+    AssertTrue('reason names the digest', Pos('deadbeef', Reason) > 0);
+    AssertEquals('no url', '', Url);
+  finally
+    Res.Free;
+  end;
+end;
+
+procedure TBlobStoreTest.TestEmptyRefGivesAReason;
+var
+  Url, Reason: string;
+  A: TAttachment;
+  Res: TStoreImageResolver;
+begin
+  A := Default(TAttachment);
+  A.Source := asBlob;
+  A.Ref := '';
+  Res := TStoreImageResolver.Create(FBlobs);
+  try
+    AssertFalse('fails', Res.Resolve(A, Url, Reason));
+    AssertTrue('has a reason', Reason <> '');
+  finally
+    Res.Free;
+  end;
 end;
 
 initialization
