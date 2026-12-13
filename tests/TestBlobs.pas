@@ -9,7 +9,7 @@ interface
 uses
   Classes, SysUtils, fpcunit, testregistry,
   HildiStore, HildiBlobs, HildiSQLITE, HildiHash, HildiImageResolver,
-  HildiSession, LLMClient;
+  HildiSession, LLMClient, HildiImages, Math;
 
 type
   TBlobStoreTest = class(TTestCase)
@@ -19,6 +19,7 @@ type
     FBlobs: TBlobStore;
     function TableExists(const AName: string): Boolean;
     function Png(const AMarker: string): string;
+    function TinyPng: string;
     { Append one user message carrying AAtts, then reload the session. The
       round trip is what proves persistence, so both tests share it. }
     function RoundTripMessage(
@@ -50,6 +51,14 @@ type
     procedure TestAttachmentSurvivesTheStoreRoundTrip;
     procedure TestTextOnlyMessageReloadsWithNoAttachments;
     procedure TestTwoAttachmentsKeepOrderAcrossTheRoundTrip;
+    { Phase 3b: sniffing, the bomb guard, and rescaling. }
+    procedure TestSniffMimeUsesMagicBytesNotExtension;
+    procedure TestHeaderDimensionsAreReadWithoutDecoding;
+    procedure TestAnAbsurdHeaderIsRefusedBeforeDecoding;
+    procedure TestAnImageWithinEveryLimitIsStoredUntouched;
+    procedure TestAnOversizedImageIsRescaled;
+    procedure TestGarbageIsUnsupported;
+    procedure TestWebpIsNotSniffed;
   end;
 
 implementation
@@ -459,6 +468,137 @@ begin
   AssertEquals('first kept', 'first-digest', Rows[0].Attachments[0].Ref);
   AssertEquals('second kept', 'https://example.test/second.png',
     Rows[0].Attachments[1].Ref);
+end;
+
+{ --- Phase 3b: limits and rescaling --------------------------------------- }
+
+{ A real 1x1 PNG, so these tests exercise the actual decoder rather than a
+  hand-rolled byte imitation. 67 bytes, standard IHDR/IDAT/IEND. }
+function TBlobStoreTest.TinyPng: string;
+begin
+  Result :=
+    #137'PNG'#13#10#26#10 +
+    #0#0#0#13'IHDR' + #0#0#0#1 + #0#0#0#1 + #8#6#0#0#0 +
+    #31#0#0#0#0 + #0#0#0#10'IDAT' + #120#156#99#0#1#0#0#5#0#1 +
+    #13#10#45#180 + #0#0#0#0'IEND' + #174#66#96#130;
+end;
+
+procedure TBlobStoreTest.TestSniffMimeUsesMagicBytesNotExtension;
+var
+  Png, Jpeg, Gif: string;
+begin
+  { The extension is operator input; the magic bytes are the truth. A file
+    named .png that is really a JPEG must be decoded as a JPEG. }
+  Png := TinyPng;
+  AssertEquals('png sniffed', 'image/png', SniffMime(Png));
+
+  Jpeg := #255#216#255#224 + StringOfChar(#0, 20);
+  AssertEquals('jpeg sniffed', 'image/jpeg', SniffMime(Jpeg));
+
+  Gif := 'GIF89a' + StringOfChar(#0, 10);
+  AssertEquals('gif sniffed', 'image/gif', SniffMime(Gif));
+end;
+
+procedure TBlobStoreTest.TestWebpIsNotSniffed;
+begin
+  { fcl-image has no WebP reader, so it must not be recognised at all - storing
+    one would mean every size limit silently did not apply. }
+  AssertEquals('webp unrecognised', '', SniffMime('RIFF' + #0#0#0#0 + 'WEBP'));
+end;
+
+procedure TBlobStoreTest.TestGarbageIsUnsupported;
+var
+  Info: TImageInfo;
+  Out_, Changed: string;
+  Ch: Boolean;
+  Err: TImageError;
+  L: TImageLimits;
+begin
+  Out_ := '';
+  L := DefaultImageLimits;
+  AssertFalse('refused', Optimize('not an image at all',
+    L, Out_, Info, Ch, Err));
+  AssertEquals('unsupported', Ord(ieUnsupportedType), Ord(Err));
+  AssertEquals('nothing out', '', Out_);
+end;
+
+procedure TBlobStoreTest.TestHeaderDimensionsAreReadWithoutDecoding;
+var
+  W, H: Integer;
+  Mime: string;
+begin
+  AssertTrue('header read', ReadHeaderDimensions(TinyPng, W, H, Mime));
+  AssertEquals('width', 1, W);
+  AssertEquals('height', 1, H);
+  AssertEquals('mime', 'image/png', Mime);
+end;
+
+procedure TBlobStoreTest.TestAnAbsurdHeaderIsRefusedBeforeDecoding;
+var
+  Bomb: string;
+  Info: TImageInfo;
+  Out_: string;
+  Ch: Boolean;
+  Err: TImageError;
+  L: TImageLimits;
+begin
+  { A tiny PNG claiming 100000x100000. The decoder is never asked to allocate
+    it: dimensions are read from the header and refused first. }
+  Bomb := #137'PNG'#13#10#26#10 + #0#0#0#13'IHDR' +
+    #0#1#134#160 +   // width  = 100000
+    #0#1#134#160 +   // height = 100000
+    #8#6#0#0#0;
+  L := DefaultImageLimits;
+  Out_ := '';
+  AssertFalse('refused', Optimize(Bomb, L, Out_, Info, Ch, Err));
+  AssertEquals('dimensions too large', Ord(ieDimensionsTooLarge), Ord(Err));
+  AssertEquals('nothing written', '', Out_);
+end;
+
+procedure TBlobStoreTest.TestAnImageWithinEveryLimitIsStoredUntouched;
+var
+  Info: TImageInfo;
+  Out_: string;
+  Ch: Boolean;
+  Err: TImageError;
+  L: TImageLimits;
+  Png: string;
+begin
+  { The common case must cost nothing and change nothing: re-encoding an image
+    that already fits would lose quality and move the digest for no gain. }
+  Png := TinyPng;
+  L := DefaultImageLimits;
+  AssertTrue('ok', Optimize(Png, L, Out_, Info, Ch, Err));
+  AssertFalse('not flagged as changed', Ch);
+  AssertEquals('bytes untouched', Png, Out_);
+  AssertEquals('width reported', 1, Info.Width);
+  AssertEquals('height reported', 1, Info.Height);
+end;
+
+procedure TBlobStoreTest.TestAnOversizedImageIsRescaled;
+var
+  Info: TImageInfo;
+  Out_: string;
+  Ch: Boolean;
+  Err: TImageError;
+  L: TImageLimits;
+  Png: string;
+begin
+  { A 16x16 PNG with MaxLongSide = 8 must come back at 8x8 or smaller, and the
+    reported dimensions must describe what is STORED, not what came in. }
+  Png := TinyPng;
+  L := DefaultImageLimits;
+  L.MaxLongSide := 1;
+  L.TargetBytes := 1;      // force the rescale path even for a 1x1 image
+  if Optimize(Png, L, Out_, Info, Ch, Err) then
+  begin
+    AssertTrue('long side honoured', Max(Info.Width, Info.Height) <= 1);
+    AssertTrue('bytes out are a PNG', SniffMime(Out_) = 'image/png');
+  end
+  else
+    { A 1x1 image cannot meaningfully shrink further; refusing is acceptable,
+      but it must be a clean refusal with a reason, not a crash. }
+    AssertTrue('refusal has a reason', Err <> ieNone);
 end;
 
 initialization

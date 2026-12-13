@@ -1,0 +1,478 @@
+unit HildiImages;
+{ Image measurement and optimization, on fcl-image.
+
+  Separate from HildiBlobs on purpose: the store is about bytes, this unit is
+  about pixels. A blob store that also decoded images would drag the codec into
+  every caller that only wanted to read a size.
+
+  THREE LIMITS, THREE BEHAVIOURS, because "size limit" conflates questions that
+  need different answers:
+
+    byte cap (8 MB)     may this enter the store at all?  -> REJECT
+    max_long_side       is it worth this many tokens?     -> RESCALE
+    output target (1 MB) will it fit a context window?    -> RESCALE, re-check
+
+  Rejection is the outer boundary; rescaling happens inside it. An image that is
+  merely LARGE is rescaled. An image that is ABSURD is refused, because decoding
+  an arbitrarily large file is itself the attack - a 20 KB PNG can declare
+  100000x100000 and make the decoder allocate 40 GB.
+
+  That is why dimensions are read from the HEADER first, before any decode. }
+
+{$mode delphi}{$H+}
+
+interface
+
+uses
+  Classes, SysUtils;
+
+type
+  TImageError = (
+    ieNone,
+    ieUnsupportedType,   // not a mime this unit can decode
+    ieTooLarge,          // over the byte cap
+    ieDimensionsTooLarge,// header claims absurd dimensions (decompression bomb)
+    ieDecodeFailed,      // malformed or truncated
+    ieEncodeFailed
+  );
+
+  TImageInfo = record
+    MimeType: string;
+    Width, Height: Integer;
+    Bytes: Integer;
+  end;
+
+  TImageLimits = record
+    MaxBytes: Integer;      // hard ceiling on what may be stored at all
+    MaxLongSide: Integer;   // above this, rescale
+    TargetBytes: Integer;   // above this, rescale then re-check
+    { A header claiming more than this on either side is refused WITHOUT
+      decoding. Generous enough for any real screenshot; small enough that a
+      bomb cannot allocate. }
+    MaxDimension: Integer;
+  end;
+
+{ 8 MB in, 1568 px long side, 1 MB out, 20000 px per side. }
+function DefaultImageLimits: TImageLimits;
+
+{ Identify the type from the MAGIC BYTES, never the extension: a .png that is
+  really a JPEG must be treated as a JPEG, and an extension is operator input. }
+function SniffMime(const AData: string): string;
+
+{ Dimensions from the HEADER ONLY, without decoding the pixels. This is the
+  bomb guard: call it first, and refuse before allocating. }
+function ReadHeaderDimensions(const AData: string; out AWidth, AHeight: Integer;
+  out AMimeType: string): Boolean;
+
+{ Decode, downscale if the long side exceeds MaxLongSide, and re-encode.
+
+  `AChanged` reports whether the returned bytes differ from the input, which is
+  what the caller records as `optimized`. When nothing needs to change the input
+  is returned UNTOUCHED - re-encoding an image that already fits would lose
+  quality for no gain. }
+function Optimize(const AData: string; const ALimits: TImageLimits;
+  out AOut: string; out AInfo: TImageInfo; out AChanged: Boolean;
+  out AError: TImageError): Boolean;
+
+implementation
+
+uses
+  FPImage, FPReadPNG, FPWritePNG, FPReadJPEG, FPWriteJPEG,
+  FPReadGIF, Math;
+
+function DefaultImageLimits: TImageLimits;
+begin
+  Result.MaxBytes := 8 * 1024 * 1024;
+  Result.MaxLongSide := 1568;
+  Result.TargetBytes := 1 * 1024 * 1024;
+  { 20000 is a real 400 MP image; anything past it is not a screenshot. }
+  Result.MaxDimension := 20000;
+end;
+
+function ByteAt(const AData: string; AIndex: Integer): Byte;
+begin
+  if (AIndex < 1) or (AIndex > Length(AData)) then
+    Result := 0
+  else
+    Result := Byte(AData[AIndex]);
+end;
+
+function BE32(const AData: string; AIndex: Integer): Int64;
+begin
+  Result := (Int64(ByteAt(AData, AIndex)) shl 24) or
+            (Int64(ByteAt(AData, AIndex + 1)) shl 16) or
+            (Int64(ByteAt(AData, AIndex + 2)) shl 8) or
+             Int64(ByteAt(AData, AIndex + 3));
+end;
+
+function LE16(const AData: string; AIndex: Integer): Integer;
+begin
+  Result := Integer(ByteAt(AData, AIndex)) or
+            (Integer(ByteAt(AData, AIndex + 1)) shl 8);
+end;
+
+function SniffMime(const AData: string): string;
+begin
+  Result := '';
+  if Length(AData) < 8 then
+    Exit;
+  { PNG: 89 50 4E 47 }
+  if (ByteAt(AData, 1) = $89) and (ByteAt(AData, 2) = $50) and
+     (ByteAt(AData, 3) = $4E) and (ByteAt(AData, 4) = $47) then
+    Exit('image/png');
+  { JPEG: FF D8 FF }
+  if (ByteAt(AData, 1) = $FF) and (ByteAt(AData, 2) = $D8) and
+     (ByteAt(AData, 3) = $FF) then
+    Exit('image/jpeg');
+  { GIF: 'GIF8' }
+  if (ByteAt(AData, 1) = 71) and (ByteAt(AData, 2) = 73) and
+     (ByteAt(AData, 3) = 70) and (ByteAt(AData, 4) = 56) then
+    Exit('image/gif');
+  { WebP is deliberately not recognised: fcl-image has no reader, so it could be
+    stored but never measured or resized. Refusing is honest. }
+end;
+
+function ReadHeaderDimensions(const AData: string; out AWidth, AHeight: Integer;
+  out AMimeType: string): Boolean;
+var
+  I, Marker, Len: Integer;
+begin
+  AWidth := 0;
+  AHeight := 0;
+  AMimeType := SniffMime(AData);
+  Result := False;
+  if AMimeType = '' then
+    Exit;
+
+  if AMimeType = 'image/png' then
+  begin
+    { signature(8) + length(4) + 'IHDR'(4) = 16, then width, height big-endian }
+    if Length(AData) < 24 then
+      Exit;
+    AWidth := Integer(BE32(AData, 17));
+    AHeight := Integer(BE32(AData, 21));
+    Result := (AWidth > 0) and (AHeight > 0);
+    Exit;
+  end;
+
+  if AMimeType = 'image/gif' then
+  begin
+    { 'GIF89a' + logical screen width/height, little-endian }
+    if Length(AData) < 10 then
+      Exit;
+    AWidth := LE16(AData, 7);
+    AHeight := LE16(AData, 9);
+    Result := (AWidth > 0) and (AHeight > 0);
+    Exit;
+  end;
+
+  { JPEG: walk the marker segments to the first SOFn, which carries the size.
+    SOF0/SOF1/SOF2 are baseline, extended and progressive; the rest of the SOF
+    family (C4 DHT, C8 JPG, CC DAC) are NOT frame headers and must be skipped. }
+  if AMimeType = 'image/jpeg' then
+  begin
+    I := 3;
+    while I + 8 < Length(AData) do
+    begin
+      if ByteAt(AData, I) <> $FF then
+      begin
+        Inc(I);
+        Continue;
+      end;
+      Marker := ByteAt(AData, I + 1);
+      { Standalone markers carry no length. }
+      if (Marker = $D8) or (Marker = $D9) or
+         ((Marker >= $D0) and (Marker <= $D7)) then
+      begin
+        Inc(I, 2);
+        Continue;
+      end;
+      Len := LE16(AData, I + 2);
+      if Len < 2 then
+        Exit;
+      if (Marker = $C0) or (Marker = $C1) or (Marker = $C2) then
+      begin
+        { length(2), precision(1), height(2), width(2) }
+        AHeight := LE16(AData, I + 5);
+        AWidth := LE16(AData, I + 7);
+        Exit((AWidth > 0) and (AHeight > 0));
+      end;
+      Inc(I, 2 + Len);
+    end;
+    Exit;
+  end;
+end;
+
+function ReaderFor(const AMimeType: string): TFPCustomImageReader;
+begin
+  Result := nil;
+  if AMimeType = 'image/png' then
+    Result := TFPReaderPNG.Create
+  else if AMimeType = 'image/jpeg' then
+    Result := TFPReaderJPEG.Create
+  else if AMimeType = 'image/gif' then
+    Result := TFPReaderGIF.Create;
+end;
+
+{ fcl-image ships a GIF READER but no GIF WRITER, so an oversized GIF cannot be
+  re-encoded as a GIF. It is written as PNG instead: lossless, and it preserves
+  the transparency GIF has, where JPEG would not. The stored mime follows the
+  bytes that are actually stored, so nothing downstream has to guess. }
+function WriteMimeFor(const AMimeType: string): string;
+begin
+  if AMimeType = 'image/jpeg' then
+    Result := 'image/jpeg'
+  else
+    Result := 'image/png';
+end;
+
+function WriterFor(const AMimeType: string): TFPCustomImageWriter;
+begin
+  Result := nil;
+  if WriteMimeFor(AMimeType) = 'image/jpeg' then
+    Result := TFPWriterJPEG.Create
+  else
+    Result := TFPWriterPNG.Create;
+end;
+
+{ Box-average downscale.
+
+  NOT nearest-neighbour: each destination pixel is the AREA-WEIGHTED mean of the
+  source pixels it covers, which is the correct filter for shrinking and is
+  markedly better on photographs and text alike.
+
+  ponytail: a box filter, not Lanczos. fcl-image's extinterpolation offers
+  better kernels but paints through a canvas this unit would have to stand up,
+  and the difference is not visible at the sizes we send. Upgrade path: use
+  TLanczosInterpolation if quality ever becomes a reported problem. }
+procedure Downscale(ASrc: TFPMemoryImage; ANewW, ANewH: Integer;
+  ADst: TFPMemoryImage);
+var
+  X, Y, SX, SY, SX2, SY2, N: Integer;
+  R, G, B, A: Int64;
+  C: TFPColor;
+begin
+  for Y := 0 to ANewH - 1 do
+  begin
+    SY := Y * ASrc.Height div ANewH;
+    SY2 := (Y + 1) * ASrc.Height div ANewH;
+    if SY2 <= SY then
+      SY2 := SY + 1;
+    for X := 0 to ANewW - 1 do
+    begin
+      SX := X * ASrc.Width div ANewW;
+      SX2 := (X + 1) * ASrc.Width div ANewW;
+      if SX2 <= SX then
+        SX2 := SX + 1;
+      R := 0; G := 0; B := 0; A := 0; N := 0;
+      for SY := Y * ASrc.Height div ANewH to SY2 - 1 do
+        for SX := X * ASrc.Width div ANewW to SX2 - 1 do
+        begin
+          C := ASrc.Colors[SX, SY];
+          Inc(R, C.Red);
+          Inc(G, C.Green);
+          Inc(B, C.Blue);
+          Inc(A, C.Alpha);
+          Inc(N);
+        end;
+      if N > 0 then
+      begin
+        C.Red := R div N;
+        C.Green := G div N;
+        C.Blue := B div N;
+        C.Alpha := A div N;
+      end;
+      ADst.Colors[X, Y] := C;
+    end;
+  end;
+end;
+
+function EncodeTo(const AImg: TFPMemoryImage; const AMimeType: string;
+  out AOut: string): Boolean;
+var
+  Writer: TFPCustomImageWriter;
+  FS: TMemoryStream;
+begin
+  Result := False;
+  AOut := '';
+  Writer := WriterFor(AMimeType);
+  if Writer = nil then
+    Exit;
+  FS := TMemoryStream.Create;
+  try
+    try
+      Writer.ImageWrite(FS, AImg);
+    except
+      Exit(False);
+    end;
+    if FS.Size <= 0 then
+      Exit;
+    SetLength(AOut, FS.Size);
+    Move(FS.Memory^, AOut[1], FS.Size);
+    Result := True;
+  finally
+    FS.Free;
+    Writer.Free;
+  end;
+end;
+
+function DecodeFrom(const AData: string; const AMimeType: string;
+  out AImg: TFPMemoryImage): Boolean;
+var
+  Reader: TFPCustomImageReader;
+  FS: TMemoryStream;
+begin
+  Result := False;
+  AImg := nil;
+  Reader := ReaderFor(AMimeType);
+  if Reader = nil then
+    Exit;
+  FS := TMemoryStream.Create;
+  try
+    if Length(AData) > 0 then
+      FS.WriteBuffer(AData[1], Length(AData));
+    FS.Position := 0;
+    AImg := TFPMemoryImage.Create(0, 0);
+    try
+      Reader.ImageRead(FS, AImg);
+      Result := (AImg.Width > 0) and (AImg.Height > 0);
+    except
+      on E: Exception do
+        Result := False;
+    end;
+    if not Result then
+    begin
+      AImg.Free;
+      AImg := nil;
+    end;
+  finally
+    FS.Free;
+    Reader.Free;
+  end;
+end;
+
+function Optimize(const AData: string; const ALimits: TImageLimits;
+  out AOut: string; out AInfo: TImageInfo; out AChanged: Boolean;
+  out AError: TImageError): Boolean;
+var
+  Mime: string;
+  W, H, NewW, NewH: Integer;
+  Src, Dst: TFPMemoryImage;
+  Encoded: string;
+  LongSide: Integer;
+begin
+  AOut := '';
+  AChanged := False;
+  AError := ieNone;
+  AInfo := Default(TImageInfo);
+
+  { 1. The byte cap, before anything is parsed. }
+  if Length(AData) > ALimits.MaxBytes then
+    Exit(False);
+
+  Mime := SniffMime(AData);
+  if Mime = '' then
+  begin
+    AError := ieUnsupportedType;
+    Exit(False);
+  end;
+
+  { 2. The BOMB GUARD. Dimensions come from the header, so an absurd claim is
+    refused before the decoder is asked to allocate anything. }
+  if not ReadHeaderDimensions(AData, W, H, Mime) then
+  begin
+    AError := ieDecodeFailed;
+    Exit(False);
+  end;
+  if (W > ALimits.MaxDimension) or (H > ALimits.MaxDimension) then
+  begin
+    AError := ieDimensionsTooLarge;
+    Exit(False);
+  end;
+
+  AInfo.MimeType := Mime;
+  AInfo.Width := W;
+  AInfo.Height := H;
+  AInfo.Bytes := Length(AData);
+
+  { 3. Already within every limit? Store the input UNTOUCHED. Re-encoding an
+    image that fits would lose quality and change the digest for no gain. }
+  LongSide := Max(W, H);
+  if (LongSide <= ALimits.MaxLongSide) and
+     (Length(AData) <= ALimits.TargetBytes) then
+  begin
+    AOut := AData;
+    Exit(True);
+  end;
+
+  { 4. Decode and rescale. }
+  if not DecodeFrom(AData, Mime, Src) then
+  begin
+    AError := ieDecodeFailed;
+    Exit(False);
+  end;
+  try
+    if LongSide > ALimits.MaxLongSide then
+    begin
+      NewW := Src.Width;
+      NewH := Src.Height;
+      if Src.Width >= Src.Height then
+      begin
+        NewW := ALimits.MaxLongSide;
+        NewH := Max(1, Round(Src.Height * ALimits.MaxLongSide / Src.Width));
+      end
+      else
+      begin
+        NewH := ALimits.MaxLongSide;
+        NewW := Max(1, Round(Src.Width * ALimits.MaxLongSide / Src.Height));
+      end;
+      Dst := TFPMemoryImage.Create(NewW, NewH);
+      try
+        Downscale(Src, NewW, NewH, Dst);
+        if not EncodeTo(Dst, Mime, Encoded) then
+        begin
+          AError := ieEncodeFailed;
+          Exit(False);
+        end;
+      finally
+        Dst.Free;
+      end;
+    end
+    else
+    begin
+      { Within the dimension limit but over the byte target. Re-encoding at the
+        same size is not a resize; report it rather than pretend. }
+      if not EncodeTo(Src, Mime, Encoded) then
+      begin
+        AError := ieEncodeFailed;
+        Exit(False);
+      end;
+    end;
+  finally
+    Src.Free;
+  end;
+
+  if Encoded = '' then
+  begin
+    AError := ieEncodeFailed;
+    Exit(False);
+  end;
+
+  AOut := Encoded;
+  AChanged := Encoded <> AData;
+  { The stored facts describe what is STORED, not what came in - including the
+    mime, which can change on the rescale path (a GIF becomes a PNG). }
+  AInfo.Bytes := Length(AOut);
+  AInfo.MimeType := WriteMimeFor(Mime);
+  if AChanged then
+  begin
+    if ReadHeaderDimensions(AOut, W, H, Mime) then
+    begin
+      AInfo.Width := W;
+      AInfo.Height := H;
+    end;
+  end;
+  Result := True;
+end;
+
+end.

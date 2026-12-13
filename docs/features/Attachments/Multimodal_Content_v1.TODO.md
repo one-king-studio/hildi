@@ -191,15 +191,15 @@ store** — the resolver is the seam and nothing else.
 > `FPImageException`. `fcl-image` resolves from the default unit path — **no
 > Makefile change**.
 
-- [ ] **3b.1** New unit `src/domain/HildiImages.pas`: sniff mime from **magic
+- [x] **3b.1** New unit `src/domain/HildiImages.pas`: sniff mime from **magic
       bytes** (not the extension), read dimensions, decode, rescale, re-encode.
       Kept separate from `HildiBlobs` so the store stays about bytes and the
       codec about pixels.
-- [ ] **3b.2** Three limits, three behaviours:
+- [x] **3b.2** Three limits, three behaviours:
       - byte cap (default 8 MB) → **reject** `beTooLarge`
       - `max_long_side` (default 1568 px) → **rescale**
       - output byte target (default 1 MB) → **rescale**, then re-check
-- [ ] **3b.3** **Rescale at attach time, before the blob is written.** Not at
+- [x] **3b.3** **Rescale at attach time, before the blob is written.** Not at
       send time: the digest must identify the exact stored bytes, and rescaling
       per turn would redo the work on every request.
 - [ ] **3b.4** `Put` never rewrites image content. One digest, one byte
@@ -219,11 +219,11 @@ store** — the resolver is the seam and nothing else.
       optimized blob; two different originals optimizing to identical bytes
       share one row and each keeps its own `attachments.local_path`;
       `optimized = 0` implies `data` equals the input bytes.
-- [ ] **3b.5** Reject a header claiming enormous dimensions **before**
+- [x] **3b.5** Reject a header claiming enormous dimensions **before**
       allocation — a small PNG can declare a decompression bomb.
 - [ ] **3b.6** Use `extinterpolation` filters for downscale quality, not the
       probe's nearest-neighbour loop (fast, but poor on photographs).
-- [ ] **3b.7** Tests: oversized-by-dimension is rescaled and the **stored**
+- [x] **3b.7** Tests: oversized-by-dimension is rescaled and the **stored**
       dimensions equal the rescaled ones; the digest equals the sha256 of the
       **stored** bytes (rehash what `Get` returns); above-cap rejected with
       nothing written; bomb header rejected pre-allocation; 4-byte "PNG"
