@@ -8,7 +8,8 @@ interface
 
 uses
   Classes, SysUtils, fpcunit, testregistry,
-  HildiStore, HildiBlobs, HildiSQLITE, HildiHash, HildiImageResolver, LLMClient;
+  HildiStore, HildiBlobs, HildiSQLITE, HildiHash, HildiImageResolver,
+  HildiSession, LLMClient;
 
 type
   TBlobStoreTest = class(TTestCase)
@@ -18,6 +19,10 @@ type
     FBlobs: TBlobStore;
     function TableExists(const AName: string): Boolean;
     function Png(const AMarker: string): string;
+    { Append one user message carrying AAtts, then reload the session. The
+      round trip is what proves persistence, so both tests share it. }
+    function RoundTripMessage(
+      const AAtts: TAttachmentArray): TMessageRecordArray;
   public
     procedure SetUp; override;
     procedure TearDown; override;
@@ -40,6 +45,11 @@ type
     procedure TestUrlPassesThroughUntouched;
     procedure TestMissingBlobGivesAReasonNotAnException;
     procedure TestEmptyRefGivesAReason;
+    { Phase 4b: persistence. An attachment survives a store round trip as a
+      REFERENCE, and a text-only message still reloads with none. }
+    procedure TestAttachmentSurvivesTheStoreRoundTrip;
+    procedure TestTextOnlyMessageReloadsWithNoAttachments;
+    procedure TestTwoAttachmentsKeepOrderAcrossTheRoundTrip;
   end;
 
 implementation
@@ -366,6 +376,89 @@ begin
   finally
     Res.Free;
   end;
+end;
+
+{ --- Phase 4b: persistence ----------------------------------------------- }
+
+function TBlobStoreTest.RoundTripMessage(
+  const AAtts: TAttachmentArray): TMessageRecordArray;
+var
+  WsId: Integer;
+  SessionId, SessErr: string;
+  Rec: TMessageRecord;
+  E: TStoreError;
+  MsgErr: TStoreError;
+begin
+  AssertTrue('workspace', FStore.EnsureWorkspace('/tmp', WsId, E));
+  AssertTrue('session', FStore.CreateSession(WsId, SessionId, E));
+
+  Rec := Default(TMessageRecord);
+  Rec.SessionId := SessionId;
+  Rec.Role := mrUser;
+  Rec.Content := 'look at this';
+  Rec.Attachments := AAtts;
+  AssertTrue('append', FStore.AppendMessage(Rec, MsgErr));
+  AssertTrue('reload', FStore.QueryMessages(SessionId, Result, E));
+end;
+
+procedure TBlobStoreTest.TestAttachmentSurvivesTheStoreRoundTrip;
+var
+  Atts: TAttachmentArray;
+  Rows: TMessageRecordArray;
+  R: TBlobRef;
+  E: TBlobError;
+begin
+  AssertTrue('put', FBlobs.Put(Png('persist'), 'image/png', '', '', 0, '',
+    R, E));
+
+  SetLength(Atts, 1);
+  Atts[0] := Default(TAttachment);
+  Atts[0].Source := asBlob;
+  Atts[0].Ref := R.Digest;
+  Atts[0].Detail := 'high';
+
+  Rows := RoundTripMessage(Atts);
+  AssertEquals('one message', 1, Length(Rows));
+  AssertEquals('one attachment came back', 1, Length(Rows[0].Attachments));
+  { Still a REFERENCE, not inlined bytes: the whole point of the separate table. }
+  AssertEquals('digest preserved', R.Digest, Rows[0].Attachments[0].Ref);
+  AssertEquals('source preserved', Ord(asBlob),
+    Ord(Rows[0].Attachments[0].Source));
+  AssertEquals('detail preserved', 'high', Rows[0].Attachments[0].Detail);
+end;
+
+procedure TBlobStoreTest.TestTextOnlyMessageReloadsWithNoAttachments;
+var
+  Rows: TMessageRecordArray;
+begin
+  { The common case: nothing is written, nothing comes back, and the message
+    still reads correctly. }
+  Rows := RoundTripMessage(nil);
+  AssertEquals('one message', 1, Length(Rows));
+  AssertEquals('no attachments', 0, Length(Rows[0].Attachments));
+  AssertEquals('content intact', 'look at this', Rows[0].Content);
+end;
+
+procedure TBlobStoreTest.TestTwoAttachmentsKeepOrderAcrossTheRoundTrip;
+var
+  Atts: TAttachmentArray;
+  Rows: TMessageRecordArray;
+begin
+  SetLength(Atts, 2);
+  Atts[0] := Default(TAttachment);
+  Atts[0].Source := asBlob;
+  Atts[0].Ref := 'first-digest';
+  Atts[1] := Default(TAttachment);
+  Atts[1].Source := asUrl;
+  Atts[1].Ref := 'https://example.test/second.png';
+
+  Rows := RoundTripMessage(Atts);
+  AssertEquals('two attachments', 2, Length(Rows[0].Attachments));
+  { Order is display order: models are sensitive to it, and a transcript that
+    silently reverses two images is a bug nobody would spot. }
+  AssertEquals('first kept', 'first-digest', Rows[0].Attachments[0].Ref);
+  AssertEquals('second kept', 'https://example.test/second.png',
+    Rows[0].Attachments[1].Ref);
 end;
 
 initialization

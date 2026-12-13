@@ -64,6 +64,16 @@ type
     LabelText: string;
     Source: string;
     Status: string;
+    { The image references this message carried, in display order. Empty for
+      every message that never had one - the common case, and the one that must
+      cost nothing. These are REFERENCES (a digest or a URL), never bytes: the
+      bytes live once in `blobs` and are hydrated per request by the resolver.
+
+      Reconstructed on load from the `attachments` table. A message that loses
+      this list on reload would still read correctly to every text reader and
+      would silently stop showing the model its image - which is why Phase 4b
+      exists. }
+    Attachments: TAttachmentArray;
   end;
 
   TMessageRecordArray = array of TMessageRecord;

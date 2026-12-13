@@ -256,9 +256,9 @@ store** — the resolver is the seam and nothing else.
 > stops seeing the image. Phase 6's "never silently dropped" is violated by
 > omission.
 
-- [ ] **4b.1** `HildiStore.Append` writes one `attachments` row per attachment,
+- [x] **4b.1** `HildiStore.Append` writes one `attachments` row per attachment,
       in order, `position` 0..n.
-- [ ] **4b.2** Reconstruct `Attachments` on load. **There are SIX message-row
+- [x] **4b.2** Reconstruct `Attachments` on load. **There are SIX message-row
       decode sites** in `HildiStore.pas` — find them with
       `grep -n 'Rec.Role := TMessageRole' src/domain/HildiStore.pas` (currently
       2756, 3582, 3657, 3719, 3783, 3866). Reconstructing in one and not the
@@ -266,7 +266,7 @@ store** — the resolver is the seam and nothing else.
       the agent.
 - [ ] **4b.3** Bulk-load attachments for a page of messages (one query, grouped
       by `message_id`) — not one query per message.
-- [ ] **4b.4** Tests: round trip with an attachment → reference intact, bytes
+- [x] **4b.4** Tests: round trip with an attachment → reference intact, bytes
       not inlined; text-only round trip → empty attachment list; a message with
       two attachments → order preserved.
 

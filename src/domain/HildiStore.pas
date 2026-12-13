@@ -132,6 +132,13 @@ type
     function ApplyMigrations(out AError: TStoreError): Boolean;
     function ReadUserVersion(out AVersion: Integer;
       out AError: TStoreError): Boolean;
+    { Write this message's attachment references, in order. Called from inside
+      AppendMessage while the critical section is already held. }
+    function WriteAttachments(AMessageId: Int64;
+      const AAtts: TAttachmentArray; out AError: TStoreError): Boolean;
+    { Reconstruct a message's attachment references. References only - the bytes
+      stay in `blobs` and are hydrated per request. }
+    function ReadAttachments(AMessageId: Int64): TAttachmentArray;
     { Finalize running turns; assumes FLock is held. }
     function FinalizeRunningTurnsLocked(const ASessionId, AReason: string;
       out ACount: Integer; out AError: TStoreError): Boolean;
@@ -774,6 +781,74 @@ begin
   end;
 end;
 
+
+function TSqliteStore.WriteAttachments(AMessageId: Int64;
+  const AAtts: TAttachmentArray; out AError: TStoreError): Boolean;
+var
+  I: Integer;
+  Stmt: TStmt;
+begin
+  AError := OkError;
+  Result := True;
+  { Nothing to do for the common case, and it must cost nothing: a message with
+    no attachments issues no statement at all. }
+  if Length(AAtts) = 0 then
+    Exit;
+
+  for I := 0 to High(AAtts) do
+  begin
+    Stmt := TStmt.Create(FDb,
+      'INSERT INTO attachments (message_id, position, source, ref, local_path, ' +
+      'detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)');
+    try
+      if not Stmt.Valid then
+        Exit(Fail(AError, seError, 'could not write attachment', DbErrorText));
+      Stmt.BindInt64(1, AMessageId);
+      Stmt.BindInt(2, I);
+      Stmt.BindInt(3, Ord(AAtts[I].Source));
+      Stmt.BindText(4, AAtts[I].Ref);
+      { local_path is the presentation fact: which FILE the operator attached.
+        It records intent, not a promise the file still exists. }
+      Stmt.BindText(5, '');
+      Stmt.BindText(6, AAtts[I].Detail);
+      Stmt.BindInt64(7, NowMs);
+      if Stmt.Step <> SQLITE_DONE then
+        Exit(Fail(AError, seError, 'could not write attachment', DbErrorText));
+    finally
+      Stmt.Free;
+    end;
+  end;
+end;
+
+function TSqliteStore.ReadAttachments(AMessageId: Int64): TAttachmentArray;
+var
+  Stmt: TStmt;
+  N: Integer;
+begin
+  Result := nil;
+  Stmt := TStmt.Create(FDb,
+    'SELECT source, ref, detail, local_path FROM attachments ' +
+    'WHERE message_id = ? ORDER BY position');
+  try
+    if not Stmt.Valid then
+      Exit;
+    Stmt.BindInt64(1, AMessageId);
+    N := 0;
+    while Stmt.Step = SQLITE_ROW do
+    begin
+      SetLength(Result, N + 1);
+      Result[N].Source := TAttachmentSource(Stmt.ColInt(0));
+      Result[N].Ref := Stmt.ColText(1);
+      Result[N].Detail := Stmt.ColText(2);
+      { Width/Height/MimeType are NOT stored here: for a blob they are read from
+        `blobs` at hydration time, and duplicating them would create two homes
+        for one fact. }
+      Inc(N);
+    end;
+  finally
+    Stmt.Free;
+  end;
+end;
 
 function TSqliteStore.ApplyMigrations(out AError: TStoreError): Boolean;
 var
@@ -2637,6 +2712,7 @@ end;
 function TSqliteStore.AppendMessage(const AMessage: TMessageRecord;
   out AError: TStoreError): Boolean;
 var
+  NewId: Int64;
   Stmt: TStmt;
 begin
   AError := OkError;
@@ -2684,9 +2760,15 @@ begin
       Stmt.BindText(17, AMessage.Status);
       if Stmt.Step <> SQLITE_DONE then
         Exit(Fail(AError, seError, 'could not append message', DbErrorText));
+      NewId := sqlite3_last_insert_rowid(FDb);
     finally
       Stmt.Free;
     end;
+
+    { The attachment REFERENCES, after the row exists so the foreign key holds.
+      A message with none writes nothing at all. }
+    if not WriteAttachments(NewId, AMessage.Attachments, AError) then
+      Exit(False);
     { Index the message for recall (same critical section). }
     Stmt := TStmt.Create(FDb,
       'INSERT INTO messages_fts ' +
@@ -2805,6 +2887,12 @@ begin
         Rec.RequestId := Stmt.ColInt64(3);
         Rec.Seq := Stmt.ColInt64(4);
         Rec.Role := TMessageRole(Stmt.ColInt(5));
+        { The attachment references, reconstructed from the join table.
+          Doing this at EVERY decode site is the point: reconstructing in
+          one query and not another gives a session that reloads correctly
+          in the TUI and wrongly in the agent. Rec.Id is populated above,
+          and the message row is already current, so this is safe here. }
+        Rec.Attachments := ReadAttachments(Rec.Id);
         Rec.Content := Stmt.ColText(6);
         Rec.ToolCallId := Stmt.ColText(7);
         Rec.ToolName := Stmt.ColText(8);
@@ -3631,6 +3719,12 @@ begin
         Rec.RequestId := Stmt.ColInt64(3);
         Rec.Seq := Stmt.ColInt64(4);
         Rec.Role := TMessageRole(Stmt.ColInt(5));
+        { The attachment references, reconstructed from the join table.
+          Doing this at EVERY decode site is the point: reconstructing in
+          one query and not another gives a session that reloads correctly
+          in the TUI and wrongly in the agent. Rec.Id is populated above,
+          and the message row is already current, so this is safe here. }
+        Rec.Attachments := ReadAttachments(Rec.Id);
         Rec.Content := Stmt.ColText(6);
         Rec.ToolCallId := Stmt.ColText(7);
         Rec.ToolName := Stmt.ColText(8);
@@ -3706,6 +3800,12 @@ begin
         Rec.RequestId := Stmt.ColInt64(3);
         Rec.Seq := Stmt.ColInt64(4);
         Rec.Role := TMessageRole(Stmt.ColInt(5));
+        { The attachment references, reconstructed from the join table.
+          Doing this at EVERY decode site is the point: reconstructing in
+          one query and not another gives a session that reloads correctly
+          in the TUI and wrongly in the agent. Rec.Id is populated above,
+          and the message row is already current, so this is safe here. }
+        Rec.Attachments := ReadAttachments(Rec.Id);
         Rec.Content := Stmt.ColText(6);
         Rec.ToolCallId := Stmt.ColText(7);
         Rec.ToolName := Stmt.ColText(8);
@@ -3768,6 +3868,12 @@ begin
         Rec.RequestId := Stmt.ColInt64(3);
         Rec.Seq := Stmt.ColInt64(4);
         Rec.Role := TMessageRole(Stmt.ColInt(5));
+        { The attachment references, reconstructed from the join table.
+          Doing this at EVERY decode site is the point: reconstructing in
+          one query and not another gives a session that reloads correctly
+          in the TUI and wrongly in the agent. Rec.Id is populated above,
+          and the message row is already current, so this is safe here. }
+        Rec.Attachments := ReadAttachments(Rec.Id);
         Rec.Content := Stmt.ColText(6);
         Rec.ToolCallId := Stmt.ColText(7);
         Rec.ToolName := Stmt.ColText(8);
@@ -3832,6 +3938,12 @@ begin
         Rec.RequestId := Stmt.ColInt64(3);
         Rec.Seq := Stmt.ColInt64(4);
         Rec.Role := TMessageRole(Stmt.ColInt(5));
+        { The attachment references, reconstructed from the join table.
+          Doing this at EVERY decode site is the point: reconstructing in
+          one query and not another gives a session that reloads correctly
+          in the TUI and wrongly in the agent. Rec.Id is populated above,
+          and the message row is already current, so this is safe here. }
+        Rec.Attachments := ReadAttachments(Rec.Id);
         Rec.Content := Stmt.ColText(6);
         Rec.ToolCallId := Stmt.ColText(7);
         Rec.ToolName := Stmt.ColText(8);
@@ -3915,6 +4027,12 @@ begin
         Rec.RequestId := Stmt.ColInt64(3);
         Rec.Seq := Stmt.ColInt64(4);
         Rec.Role := TMessageRole(Stmt.ColInt(5));
+        { The attachment references, reconstructed from the join table.
+          Doing this at EVERY decode site is the point: reconstructing in
+          one query and not another gives a session that reloads correctly
+          in the TUI and wrongly in the agent. Rec.Id is populated above,
+          and the message row is already current, so this is safe here. }
+        Rec.Attachments := ReadAttachments(Rec.Id);
         Rec.Content := Stmt.ColText(6);
         Rec.ToolCallId := Stmt.ColText(7);
         Rec.ToolName := Stmt.ColText(8);
