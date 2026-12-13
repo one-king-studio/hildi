@@ -301,24 +301,44 @@ const
   { The instruction that turns the current conversation into a checkpoint. The
     checkpoint is an ordinary turn: the runtime queues this as an ambient message
     and runs an ambient turn; the assistant's reply is the handoff document
-    (delivered to the next page by Compose, see HildiHandoff). }
+    (delivered to the next page by Compose, see HildiHandoff).
+
+    WRITTEN FOR ACTION, NOT ORIENTATION. The first draft asked for Objective,
+    Decisions, State, Grounding, Gotchas and Open threads - which produced a
+    project brief that read well and still left the next agent grepping to work
+    out where to type. The rule now stated to the model is the one that fixes it:
+    if YOU needed a tool call to establish a fact, STATE IT. A handoff that makes
+    the reader repeat the author's exploration has transferred nothing. }
   CheckpointInstruction =
-    'Write a handoff so another agent can pick this work up in a fresh context, ' +
-    'with no memory of this session. Reply with the handoff document itself, as ' +
-    'your message - do not write it to a file, and do not use a tool to record ' +
-    'it. Be concise but complete; write the document itself, not commentary ' +
-    'about it. It is a handoff, not a specification: it orients the next agent ' +
-    'and points at the sources of truth - it does not restate them. Cover, as ' +
-    'headed sections: ' +
-    '(1) Objective - what we are doing and why; ' +
-    '(2) Decisions - each decision and its rationale; ' +
-    '(3) State - what is done, in progress, and uncommitted; ' +
-    '(4) Grounding - the documents, files, or resources the next agent should ' +
-    'read first to understand this work: exact paths, links, or identifiers, ' +
-    'and one line on why each matters. Prefer the few highest-value sources ' +
-    'over a full inventory; point at the workspace, do not reproduce it; ' +
-    '(5) Gotchas - pitfalls, constraints, and things that bit us; ' +
-    '(6) Open threads - what to do next.';
+    'Write a handoff so another agent can START WORK in a fresh context, with no ' +
+    'memory of this session. Reply with the handoff document itself, as your ' +
+    'message - do not write it to a file, and do not use a tool to record it. ' +
+    'Write the document itself, not commentary about it. ' +
+    'Aim for 300 words and never exceed 600: if it is longer you are restating ' +
+    'context the reader can get in one command, and the length is the symptom. ' +
+    'THE RULE: if you needed a tool call to establish a fact, state it. The ' +
+    'reader should not have to repeat your exploration - only what you got wrong. ' +
+    'Cover, as headed sections, in THIS order: ' +
+    '(1) Start here - the concrete next action, first. Name the file and the ' +
+    'symbol or function, not just the area: "add the case to X in file Y", or ' +
+    'the exact command to run. Never "continue the refactor". If the next step ' +
+    'is a decision rather than an edit, state the options and which you would ' +
+    'pick. ' +
+    '(2) Where things stand - what is done, what is half-done, what is ' +
+    'uncommitted, what is unverified, and the branch or commit if it matters. ' +
+    'Say explicitly whether the tree is clean and whether the gate passes. ' +
+    '(3) Grounding - at most five sources, and for EACH say what to look for in ' +
+    'it: the function, the constant, the section. A path alone still costs a ' +
+    'read; a symbol is what makes the read unnecessary. Prefer symbols over line ' +
+    'numbers, which go stale. ' +
+    '(4) Watch out - traps that would cost a tool call or a wrong turn: a build ' +
+    'that lies, a test that pins old behaviour, a config that is ignored. Omit ' +
+    'anything that would not actually bite. ' +
+    '(5) Open threads - the remaining work, in the order you would do it. ' +
+    'DO NOT give Objective or Decisions their own sections. Fold the goal into ' +
+    'one line only where it is not obvious from Start here, and mention a ' +
+    'decision only where the next agent might otherwise re-litigate it. The ' +
+    'rationale lives in the code and the docs, which section 3 points at.';
 
   { The AGENTIC revert. Unlike /undo (which moves the workspace backwards), this
     asks the agent to undo a turn's changes by moving FORWARDS - the way `git

@@ -143,6 +143,7 @@ type
     procedure TestMcpServerToolsRegistered;
     procedure TestSessionPicksUpServerAddedBetweenTurns;
     procedure TestCheckpointInstructionIsReplyOnly;
+    procedure TestCheckpointInstructionIsActionFirst;
   end;
 
 implementation
@@ -1615,6 +1616,28 @@ begin
     Pos('Reply with the handoff document itself', CheckpointInstruction) > 0);
   AssertTrue('explicitly no file write',
     Pos('do not write it to a file', CheckpointInstruction) > 0);
+end;
+
+procedure THarnessSessionTest.TestCheckpointInstructionIsActionFirst;
+begin
+  { A handoff exists so the next agent can START, not read a brief. The earlier
+    instruction led with Objective and Decisions and produced a project summary;
+    the next agent still had to grep to find where to type. These assertions pin
+    the three things that fix it. }
+  AssertTrue('the next action comes first',
+    Pos('Start here - the concrete next action, first', CheckpointInstruction) > 0);
+  { The rule that makes the document actionable: no re-derivation. }
+  AssertTrue('the anti-reground rule is stated',
+    Pos('if you needed a tool call to establish a fact, state it',
+      CheckpointInstruction) > 0);
+  { A length bound, because "concise but complete" bounded nothing. }
+  AssertTrue('a length bound is given',
+    Pos('never exceed 600', CheckpointInstruction) > 0);
+  { Objective and Decisions are deliberately NOT sections - folding them in is
+    what stops the document being a brief. }
+  AssertTrue('objective is folded in, not a section',
+    Pos('DO NOT give Objective or Decisions their own sections',
+      CheckpointInstruction) > 0);
 end;
 
 procedure THarnessSessionTest.TestSessionPicksUpServerAddedBetweenTurns;

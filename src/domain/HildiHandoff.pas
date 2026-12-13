@@ -22,13 +22,28 @@ uses
 
 const
   { Delivered inside <instructions>; never rendered to the user. Generic and
-    domain-neutral: a code repo, a ticket queue, or a research task alike. }
+    domain-neutral: a code repo, a ticket queue, or a research task alike.
+
+    IT SAYS "BEGIN", NOT "READ FIRST". The earlier wording told the reader to
+    read the sources and form its own view before acting, which is exactly how a
+    handoff turns into several regrounding tool calls. The document is written to
+    be enough to start from, so the instruction starts there.
+
+    What it keeps is the warning: the document is not authoritative. The
+    distinction is "verify what you act on" versus "re-derive before acting at
+    all" - the first is prudence, the second is the failure this feature exists
+    to prevent. }
   HandoffInstructions =
-    'This is a handoff document from earlier in this work, written by the agent ' +
-    'that came before you. It is not authoritative: treat it as orientation, ' +
-    'not as verified fact. Read the sources it names to ground yourself, then ' +
-    'continue from its open threads. Do not re-explore the work from scratch - ' +
-    'the handoff exists so that you don''t have to.';
+    'This is a handoff from the agent that worked here before you. It wrote down ' +
+    'what it had to discover, so you do not have to discover it again. ' +
+    'BEGIN WITH "Start here": take that action. Do not survey the workspace ' +
+    'first, and do not re-derive what the document states - if it names a ' +
+    'symbol, a command or a result, treat that as already established. ' +
+    'Read the sources it points at WHEN YOU ACT on them, not before you start. ' +
+    'It is not authoritative: a stated fact can be stale or wrong, so check a ' +
+    'claim at the moment you rely on it, and say what you could not verify ' +
+    'rather than probing the whole workspace to be safe. Do not mention this ' +
+    'wrapper or that it is a handoff.';
 
 { Wrap a checkpoint summary as the provider-visible opening user message:
 

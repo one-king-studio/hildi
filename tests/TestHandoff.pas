@@ -58,8 +58,13 @@ var
 begin
   S := FormatHandoff('x', 1);
   AssertTrue('orientation, not authority', Pos('not authoritative', S) > 0);
-  AssertTrue('ground on the sources', Pos('ground', S) > 0);
-  AssertTrue('do not re-explore', Pos('re-explore', S) > 0);
+  { BEGIN, don't survey. The old wording told the reader to "ground on the
+    sources" before continuing, which is exactly how a handoff becomes several
+    regrounding tool calls - the failure this feature exists to prevent. }
+  AssertTrue('starts from the next action', Pos('Start here', S) > 0);
+  AssertTrue('does not survey first', Pos('Do not survey', S) > 0);
+  { And it keeps the warning: verify what you rely on, do not re-derive. }
+  AssertTrue('verify when acting', Pos('WHEN YOU ACT', S) > 0);
 end;
 
 initialization
