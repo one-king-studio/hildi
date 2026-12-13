@@ -1134,8 +1134,13 @@ var
   CallObj: TJSONArray;
   StopArr: TJSONArray;
   Context: TProviderContext;
-  I, J: Integer;
+  I, J, K: Integer;
   Params: TJSONData;
+  { The attachments branch. Only touched when a message actually carries
+    attachments, so the text-only path allocates nothing extra. }
+  PartsArr: TJSONArray;
+  PartObj, ImgObj: TJSONObject;
+  ImgUrl, ImgReason: string;
 begin
   Root := TJSONObject.Create;
   try
@@ -1195,7 +1200,62 @@ begin
       MObj.Add('role', RoleToString(ARequest.Messages[I].Role));
       if ARequest.Messages[I].Role = crTool then
         MObj.Add('tool_call_id', ARequest.Messages[I].ToolCallId);
-      MObj.Add('content', ARequest.Messages[I].Content);
+      { THE TEXT-ONLY PATH IS UNCHANGED. No attachments means `content` is a
+        JSON string exactly as it has always been, which is what the Phase 0
+        golden pins byte for byte. Every OpenAI-compatible endpoint accepts a
+        string; the array form is only verified for Fireworks, so a text-only
+        install must never be sent one. }
+      if Length(ARequest.Messages[I].Attachments) = 0 then
+        MObj.Add('content', ARequest.Messages[I].Content)
+      else
+      begin
+        { With attachments, `content` becomes an array that LEADS with the text
+          part, then one part per attachment in order. `Content` itself is not
+          modified - it stays the operator's plain text. }
+        PartsArr := TJSONArray.Create;
+
+        PartObj := TJSONObject.Create;
+        PartObj.Add('type', 'text');
+        PartObj.Add('text', ARequest.Messages[I].Content);
+        PartsArr.Add(PartObj);
+
+        for K := 0 to High(ARequest.Messages[I].Attachments) do
+        begin
+          ImgUrl := '';
+          ImgReason := '';
+          { A nil resolver, or a resolve failure, is a PLACEHOLDER - never an
+            error. A turn that cannot attach an image and says so is strictly
+            better than a turn that fails. }
+          if Assigned(ARequest.ImageResolver) and
+            ARequest.ImageResolver.Resolve(ARequest.Messages[I].Attachments[K],
+              ImgUrl, ImgReason) then
+          begin
+            ImgObj := TJSONObject.Create;
+            ImgObj.Add('url', ImgUrl);
+            { Omitted when '' - the provider then applies its own default. }
+            if ARequest.Messages[I].Attachments[K].Detail <> '' then
+              ImgObj.Add('detail', ARequest.Messages[I].Attachments[K].Detail);
+            PartObj := TJSONObject.Create;
+            PartObj.Add('type', 'image_url');
+            PartObj.Add('image_url', ImgObj);
+            PartsArr.Add(PartObj);
+          end
+          else
+          begin
+            { Never a dropped attachment, never a failed request. The reason is
+              included because "why is there no image?" is the only question an
+              operator will ask. }
+            PartObj := TJSONObject.Create;
+            PartObj.Add('type', 'text');
+            if ImgReason = '' then
+              ImgReason := 'not available';
+            PartObj.Add('text', '[image unavailable: ' + ImgReason + ']');
+            PartsArr.Add(PartObj);
+          end;
+        end;
+
+        MObj.Add('content', PartsArr);
+      end;
       if (ARequest.Messages[I].Role = crAssistant) and
         (Length(ARequest.Messages[I].ToolCalls) > 0) then
       begin

@@ -126,18 +126,18 @@ it. SPEC Amendment 4 has the full argument. The operative consequences:
 
 ## Phase 2 — the wire format
 
-- [ ] **2.1** In the request serializer (`src/llm/LLMClient.pas`, the `messages`
+- [x] **2.1** In the request serializer (`src/llm/LLMClient.pas`, the `messages`
       loop), emit `content` as a **string** when `Attachments` is empty, and as
       an **array** when it is not.
-- [ ] **2.2** The array form leads with the text part
+- [x] **2.2** The array form leads with the text part
       (`{"type":"text","text":Content}`), then one part per attachment, in
       order. Emit `{"type":"image_url","image_url":{"url":...,"detail":...}}`,
       omitting `detail` when `''`.
-- [ ] **2.3** A failed resolve becomes a placeholder **text part** in the array,
+- [x] **2.3** A failed resolve becomes a placeholder **text part** in the array,
       naming the reason — **never an error**, and never a change to `Content`.
-- [ ] **2.4** `ImageResolver` on `TChatRequest`; `nil` means no resolver, so
+- [x] **2.4** `ImageResolver` on `TChatRequest`; `nil` means no resolver, so
       every attachment degrades to a placeholder.
-- [ ] **2.5** Tests: array shape matches Fireworks' documented example exactly;
+- [x] **2.5** Tests: array shape matches Fireworks' documented example exactly;
       string form is byte-identical for a text-only message; a missing resolver
       produces a placeholder part, not a raise.
 
@@ -146,6 +146,15 @@ it. SPEC Amendment 4 has the full argument. The operative consequences:
 > support is verified only for Fireworks. Making every request an array would
 > change the wire format for every text-only session and would require editing
 > the Phase 0 golden — which is the exact signal that the change is wrong.
+
+**DONE (`5471519`, Phase 2 in `HEAD`).** Verified against the DOCUMENTED provider
+example by printing a real request body, not just by asserting on my own
+expectation:
+
+    "content": [{"type":"text","text":"describe"},
+                 {"type":"image_url","image_url":{"url":"data:image/png;base64,AA","detail":"high"}}]
+
+7 tests. The text-only golden is green with no fixture change.
 
 **Gate:** `llm-standalone` still builds. **`src/llm/` must not learn about the
 store** — the resolver is the seam and nothing else.

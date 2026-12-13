@@ -36,6 +36,24 @@ type
     procedure AfterChunk(Sender: TObject);
   end;
 
+  { Stands in for the domain's resolver. Records what it was asked to resolve,
+    and fails on demand, so a test can drive both the hydrated path and the
+    placeholder path without a database. }
+  TFakeResolver = class(TInterfacedObject, IImageResolver)
+  private
+    FUrl: string;
+    FReason: string;
+    FFail: Boolean;
+  public
+    ResolveCount: Integer;
+    LastRef: string;
+    LastDetail: string;
+    constructor Create(const AUrl: string);
+    class function Failing(const AReason: string): IImageResolver;
+    function Resolve(const AAttachment: TAttachment;
+      out AUrl, AReason: string): Boolean;
+  end;
+
   TLLMClientTest = class(TTestCase)
   private
     function MakeClient(out AFake: TFakeTransport;
@@ -46,6 +64,14 @@ type
       naive rewrite of content into parts breaks first. }
     function GoldenConversation: TChatRequest;
     function SendGolden(out ABody: string): Boolean;
+    { Phase 2 helpers: build a one-message request carrying attachments, send
+      it through the fake transport, and pull `content` back out of the body. }
+    function RequestWith(const AText: string;
+      const AAtts: array of TAttachment;
+      AResolver: IImageResolver): TChatRequest;
+    function SendRequest(const AReq: TChatRequest;
+      out ABody: string): Boolean;
+    function ContentOf(const ABody: string): TJSONData;
     function GoldenPath: string;
     function GoldenExpected: string;
   protected
@@ -65,6 +91,15 @@ type
     procedure TestAnAttachmentNeverAltersContent;
     procedure TestContentIsNeverDecoratedWithAPlaceholder;
     procedure TestAttachmentsSurviveRecordAssignment;
+    { Phase 2: the wire format. `content` is a STRING with no attachments and an
+      ARRAY when there are some, always text-part-first. }
+    procedure TestNoAttachmentsSerializesContentAsAString;
+    procedure TestOneAttachmentSerializesAsAnArray;
+    procedure TestTheArrayLeadsWithTheTextPart;
+    procedure TestDetailIsOmittedWhenEmpty;
+    procedure TestAFailedResolveBecomesAPlaceholder;
+    procedure TestANilResolverBecomesAPlaceholder;
+    procedure TestTwoAttachmentsKeepTheirOrder;
     { Request parameters: absent means omitted, never a sentinel. }
     procedure TestNoParameterKeysByDefault;
     procedure TestTemperatureZeroIsSent;
@@ -173,6 +208,46 @@ begin
     FSlept := True;
     Sleep(FMs);
   end;
+end;
+
+{ TFakeResolver }
+
+constructor TFakeResolver.Create(const AUrl: string);
+begin
+  inherited Create;
+  FUrl := AUrl;
+  FReason := '';
+  FFail := False;
+  ResolveCount := 0;
+  LastRef := '';
+  LastDetail := '';
+end;
+
+class function TFakeResolver.Failing(const AReason: string): IImageResolver;
+var
+  R: TFakeResolver;
+begin
+  R := TFakeResolver.Create('');
+  R.FFail := True;
+  R.FReason := AReason;
+  Result := R;
+end;
+
+function TFakeResolver.Resolve(const AAttachment: TAttachment;
+  out AUrl, AReason: string): Boolean;
+begin
+  Inc(ResolveCount);
+  LastRef := AAttachment.Ref;
+  LastDetail := AAttachment.Detail;
+  AUrl := '';
+  AReason := '';
+  if FFail then
+  begin
+    AReason := FReason;
+    Exit(False);
+  end;
+  AUrl := FUrl;
+  Result := True;
 end;
 
 { TLLMClientTest }
@@ -467,6 +542,252 @@ begin
   AssertEquals('no digest in content', 0, Pos('ab12cd34', M.Content));
   AssertEquals('no sha256 marker', 0, Pos('sha256', M.Content));
   AssertEquals('content is exactly the operator text', 'describe this', M.Content);
+end;
+
+{ --- Phase 2: the wire format -------------------------------------------- }
+
+function TLLMClientTest.RequestWith(const AText: string;
+  const AAtts: array of TAttachment;
+  AResolver: IImageResolver): TChatRequest;
+var
+  M: TChatMessage;
+  I: Integer;
+begin
+  Result := Default(TChatRequest);
+  M := Default(TChatMessage);
+  M.Role := crUser;
+  M.Content := AText;
+  SetLength(M.Attachments, Length(AAtts));
+  for I := 0 to High(AAtts) do
+    M.Attachments[I] := AAtts[I];
+  SetLength(Result.Messages, 1);
+  Result.Messages[0] := M;
+  Result.ImageResolver := AResolver;
+end;
+
+function TLLMClientTest.SendRequest(const AReq: TChatRequest;
+  out ABody: string): Boolean;
+var
+  Fake: TFakeTransport;
+  Client: TLLMClient;
+  Res: TChatResult;
+  Err: TLLMError;
+begin
+  Fake := nil;
+  Client := MakeClient(Fake,
+    'accounts/fireworks/models/llama-v3p1-8b-instruct', 'k');
+  try
+    Fake.AddChunk(FinishFrame('stop'));
+    Fake.AddChunk(DoneFrame);
+    Result := Client.Complete(AReq, nil, Res, Err);
+    ABody := Fake.LastBody;
+  finally
+    Client.Free;
+    Fake.Free;
+  end;
+end;
+
+function TLLMClientTest.ContentOf(const ABody: string): TJSONData;
+var
+  Root: TJSONObject;
+  Msgs: TJSONArray;
+begin
+  Root := TJSONObject(GetJSON(ABody));
+  try
+    Msgs := TJSONArray(Root.Find('messages'));
+    Result := Msgs.Objects[0].Find('content');
+    if Result <> nil then
+      Result := Result.Clone;
+  finally
+    Root.Free;
+  end;
+end;
+
+procedure TLLMClientTest.TestNoAttachmentsSerializesContentAsAString;
+var
+  Body: string;
+  Data: TJSONData;
+begin
+  { The compatibility baseline: no attachments means a JSON string, which every
+    OpenAI-compatible endpoint accepts. An array here would be a wire change for
+    every text-only session. }
+  AssertTrue('sent', SendRequest(UserRequest('hello'), Body));
+  Data := ContentOf(Body);
+  try
+    AssertTrue('content is a JSON string, not an array',
+      Data is TJSONString);
+    AssertEquals('the text', 'hello', Data.AsString);
+  finally
+    Data.Free;
+  end;
+end;
+
+procedure TLLMClientTest.TestOneAttachmentSerializesAsAnArray;
+var
+  Body: string;
+  Data: TJSONData;
+  A: TAttachment;
+  R: TFakeResolver;
+begin
+  A := Default(TAttachment);
+  A.Source := asBlob;
+  A.Ref := 'ab12cd34';
+  A.MimeType := 'image/png';
+  A.Detail := 'high';
+  R := TFakeResolver.Create('data:image/png;base64,AAAA');
+
+  AssertTrue('sent', SendRequest(RequestWith('what is this?', [A], R), Body));
+  AssertEquals('resolver was consulted once', 1, R.ResolveCount);
+
+  Data := ContentOf(Body);
+  try
+    AssertTrue('content is an array', Data is TJSONArray);
+    AssertEquals('two parts: text + image', 2, TJSONArray(Data).Count);
+  finally
+    Data.Free;
+  end;
+end;
+
+procedure TLLMClientTest.TestTheArrayLeadsWithTheTextPart;
+var
+  Body: string;
+  Data: TJSONData;
+  Arr: TJSONArray;
+  A: TAttachment;
+begin
+  A := Default(TAttachment);
+  A.Source := asBlob;
+  A.Ref := 'ab12';
+  A.MimeType := 'image/png';
+
+  AssertTrue('sent', SendRequest(
+    RequestWith('describe', [A], TFakeResolver.Create('data:image/png;base64,AA')),
+    Body));
+  Data := ContentOf(Body);
+  try
+    Arr := TJSONArray(Data);
+    AssertEquals('first part is text', 'text',
+      Arr.Objects[0].Get('type', ''));
+    AssertEquals('and carries the message text', 'describe',
+      Arr.Objects[0].Get('text', ''));
+    AssertEquals('second part is an image', 'image_url',
+      Arr.Objects[1].Get('type', ''));
+  finally
+    Data.Free;
+  end;
+end;
+
+procedure TLLMClientTest.TestDetailIsOmittedWhenEmpty;
+var
+  Body: string;
+  Data: TJSONData;
+  Arr: TJSONArray;
+  A: TAttachment;
+  ImgObj: TJSONObject;
+begin
+  A := Default(TAttachment);
+  A.Source := asBlob;
+  A.Ref := 'ab12';
+  A.Detail := '';          // omitted, so the provider applies its own default
+
+  AssertTrue('sent', SendRequest(
+    RequestWith('x', [A], TFakeResolver.Create('data:image/png;base64,AA')), Body));
+  Data := ContentOf(Body);
+  try
+    Arr := TJSONArray(Data);
+    ImgObj := Arr.Objects[1].Get('image_url', TJSONObject(nil));
+    AssertTrue('image_url object present', ImgObj <> nil);
+    AssertTrue('detail is absent, not empty', ImgObj.Find('detail') = nil);
+  finally
+    Data.Free;
+  end;
+end;
+
+procedure TLLMClientTest.TestAFailedResolveBecomesAPlaceholder;
+var
+  Body: string;
+  Data: TJSONData;
+  Arr: TJSONArray;
+  A: TAttachment;
+begin
+  { Never a dropped attachment and never a failed request: the model is told the
+    image is missing, and can say so. }
+  A := Default(TAttachment);
+  A.Source := asBlob;
+  A.Ref := 'deadbeef';
+
+  AssertTrue('request still succeeds', SendRequest(
+    RequestWith('look', [A], TFakeResolver.Failing('blob not found')), Body));
+  Data := ContentOf(Body);
+  try
+    Arr := TJSONArray(Data);
+    AssertEquals('still two parts, none dropped', 2, Arr.Count);
+    AssertEquals('placeholder is a text part', 'text',
+      Arr.Objects[1].Get('type', ''));
+    AssertTrue('placeholder names the reason',
+      Pos('blob not found', Arr.Objects[1].Get('text', '')) > 0);
+  finally
+    Data.Free;
+  end;
+end;
+
+procedure TLLMClientTest.TestANilResolverBecomesAPlaceholder;
+var
+  Body: string;
+  Data: TJSONData;
+  Arr: TJSONArray;
+  A: TAttachment;
+begin
+  { nil is the default and must never raise: a caller that has not wired a
+    resolver produces a readable placeholder rather than an exception. }
+  A := Default(TAttachment);
+  A.Source := asBlob;
+  A.Ref := 'deadbeef';
+
+  AssertTrue('request still succeeds', SendRequest(RequestWith('look', [A], nil), Body));
+  Data := ContentOf(Body);
+  try
+    Arr := TJSONArray(Data);
+    AssertEquals('two parts', 2, Arr.Count);
+    AssertTrue('placeholder present',
+      Pos('[image unavailable', Arr.Objects[1].Get('text', '')) > 0);
+  finally
+    Data.Free;
+  end;
+end;
+
+procedure TLLMClientTest.TestTwoAttachmentsKeepTheirOrder;
+var
+  Body: string;
+  Data: TJSONData;
+  Arr: TJSONArray;
+  A, B: TAttachment;
+  R: TFakeResolver;
+begin
+  A := Default(TAttachment);
+  A.Source := asBlob;
+  A.Ref := 'first';
+  B := Default(TAttachment);
+  B.Source := asUrl;
+  B.Ref := 'https://example.test/second.png';
+  R := TFakeResolver.Create('data:image/png;base64,AA');
+
+  AssertTrue('sent', SendRequest(RequestWith('two', [A, B], R), Body));
+  AssertEquals('resolver asked twice', 2, R.ResolveCount);
+  AssertEquals('last ref was the second attachment',
+    'https://example.test/second.png', R.LastRef);
+
+  Data := ContentOf(Body);
+  try
+    Arr := TJSONArray(Data);
+    { text + 2 images: models are sensitive to order. }
+    AssertEquals('text plus two images', 3, Arr.Count);
+    AssertEquals('first is text', 'text', Arr.Objects[0].Get('type', ''));
+    AssertEquals('then an image', 'image_url', Arr.Objects[1].Get('type', ''));
+    AssertEquals('then another', 'image_url', Arr.Objects[2].Get('type', ''));
+  finally
+    Data.Free;
+  end;
 end;
 
 procedure TLLMClientTest.TestAttachmentsSurviveRecordAssignment;
