@@ -10,6 +10,7 @@ interface
 
 uses
   Classes, SysUtils, fpcunit, testregistry,
+  HildiSQLITE,
   HildiStore, HildiChangesStore,
   ChangesTypes, ChangesStore, ChangesLog, ChangesText;
 
@@ -19,6 +20,7 @@ type
     FDir, FDbPath: string;
     FStore: TSqliteStore;
     FChanges: IChangeStore;
+    function TableExists(const AName: string): Boolean;
     function Rec(const APath: string; AKind: TChangeKind;
       const ABefore, AAfter: string; ATurn: Integer = 1): TChangeRecord;
   public
@@ -74,6 +76,28 @@ begin
   Result.CreatedAt := 1700000000;
 end;
 
+function TChangesStoreTest.TableExists(const AName: string): Boolean;
+var
+  Stmt: Psqlite3_stmt;
+  Sql: AnsiString;
+begin
+  Result := False;
+  FStore.Lock.Enter;
+  try
+    Sql := 'SELECT 1 FROM sqlite_master WHERE type = ''table'' AND name = ?';
+    if sqlite3_prepare_v2(FStore.Db, PAnsiChar(Sql), -1, @Stmt, nil) = SQLITE_OK
+    then
+    begin
+      sqlite3_bind_text(Stmt, 1, PAnsiChar(AnsiString(AName)), Length(AName),
+        SQLiteTransient);
+      Result := sqlite3_step(Stmt) = SQLITE_ROW;
+      sqlite3_finalize(Stmt);
+    end;
+  finally
+    FStore.Lock.Leave;
+  end;
+end;
+
 procedure TChangesStoreTest.SetUp;
 var
   Err: TStoreError;
@@ -109,8 +133,14 @@ end;
 
 procedure TChangesStoreTest.TestSchemaIsAt13;
 begin
-  { The tables must exist on a fresh database, which means the migration ran. }
-  AssertTrue('schema version includes v13', StoreSchemaVersion >= 13);
+  { The tables must exist on a fresh database, which is what proves the schema
+    was applied. This used to read `StoreSchemaVersion >= 13`, naming the
+    migration that introduced them; the squash collapsed 26 migrations into 1,
+    so there is no v13 to be at, and a version number stopped being evidence of
+    anything. Ask sqlite_master directly instead - it stays true across schema
+    reshuffles and actually checks the thing the name claims. }
+  AssertTrue('file_changes', TableExists('file_changes'));
+  AssertTrue('file_keyframes', TableExists('file_keyframes'));
 end;
 
 procedure TChangesStoreTest.TestAppendAssignsAnId;

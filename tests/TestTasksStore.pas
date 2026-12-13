@@ -18,6 +18,7 @@ type
     FDir, FDbPath: string;
     FStore: TSqliteStore;
     FTasks: ITaskStore;
+    function TableExists(const AName: string): Boolean;
     function Card(const ATitle: string; AParent: Integer = 0): TTaskCard;
     function AddCard(const ATitle: string; out AId: Integer;
       AParent: Integer = 0): Boolean;
@@ -135,6 +136,28 @@ begin
   Result := (Now2 - Back.ClaimedAt) <= AMaxAge;
 end;
 
+function TTaskStoreTest.TableExists(const AName: string): Boolean;
+var
+  Stmt: Psqlite3_stmt;
+  Sql: AnsiString;
+begin
+  Result := False;
+  FStore.Lock.Enter;
+  try
+    Sql := 'SELECT 1 FROM sqlite_master WHERE type = ''table'' AND name = ?';
+    if sqlite3_prepare_v2(FStore.Db, PAnsiChar(Sql), -1, @Stmt, nil) = SQLITE_OK
+    then
+    begin
+      sqlite3_bind_text(Stmt, 1, PAnsiChar(AnsiString(AName)), Length(AName),
+        SQLiteTransient);
+      Result := sqlite3_step(Stmt) = SQLITE_ROW;
+      sqlite3_finalize(Stmt);
+    end;
+  finally
+    FStore.Lock.Leave;
+  end;
+end;
+
 procedure TTaskStoreTest.SetUp;
 var
   Cfg: TStoreConfig;
@@ -170,7 +193,13 @@ end;
 
 procedure TTaskStoreTest.TestSchemaHasTaskCards;
 begin
-  AssertTrue('v15 applied', StoreSchemaVersion >= 15);
+  { The table must exist on a fresh database, which is what proves the schema
+    was applied. This used to read `StoreSchemaVersion >= 15`, naming the
+    migration that introduced it; the squash collapsed 26 migrations into 1, so
+    there is no v15 to be at, and a version number stopped being evidence of
+    anything. Ask sqlite_master directly instead - it stays true across schema
+    reshuffles and actually checks the thing the name claims. }
+  AssertTrue('task_cards', TableExists('task_cards'));
 end;
 
 procedure TTaskStoreTest.TestAddThenGetRoundTrips;

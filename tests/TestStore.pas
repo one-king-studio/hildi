@@ -1232,7 +1232,11 @@ var
 begin
   S := OpenStore;      // creates the schema at the current version
   S.Free;
-  RawSetUserVersion(FDbPath, StoreSchemaVersion + 1);
+  { Above LastPreSquashVersion, not above StoreSchemaVersion. After the squash
+    the current version is 1, so "current + 1" is 2 - a version this project
+    once issued, not one from the future. Only a version beyond every version
+    this build has ever issued is genuinely unknown. }
+  RawSetUserVersion(FDbPath, LastPreSquashVersion + 1);
 
   S := NewStore;
   try

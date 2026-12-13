@@ -738,6 +738,7 @@ begin
   end;
 end;
 
+
 function TSqliteStore.ApplyMigrations(out AError: TStoreError): Boolean;
 var
   I, J, Cur, V: Integer;
@@ -747,19 +748,33 @@ begin
   if not ReadUserVersion(Cur, AError) then
     Exit(False);
 
-  { A database written by a newer build cannot be understood; refuse it rather
-    than misbehave against a schema we do not know. This is a full reset, so a
-    database from an older (pre-reset) build is also rejected, because its
-    version is higher than the single fresh migration. }
   V := 0;
   for I := 0 to High(FMigrations) do
     if FMigrations[I].Version > V then
       V := FMigrations[I].Version;
-  if Cur > V then
+
+  { A database written by a newer build cannot be understood; refuse it rather
+    than misbehave against a schema we do not know. }
+  if Cur > LastPreSquashVersion then
     Exit(Fail(AError, seMigrationFailed,
       'database schema is newer than this build',
-      'found v' + IntToStr(Cur) + ', this build expects v' + IntToStr(V) +
-      '; delete ' + FConfig.DatabasePath + ' and retry'));
+      'found v' + IntToStr(Cur) + ', this build understands at most v' +
+      IntToStr(LastPreSquashVersion) + '; delete ' + FConfig.DatabasePath +
+      ' and retry'));
+
+  { No pre-squash transition here on purpose. Every store this build can meet
+    is either fresh or already v1; carrying the archive-and-reset machinery
+    meant every open paid for a one-off recovery that has already happened.
+    Recovering an old store is done once, offline, by
+    scripts/migrate-store.sh, which copies rows across instead of dropping
+    them. A v1..v26 store that IS presented here was squashed the old way and
+    holds no data, so refusing it is honest rather than destructive. }
+  if (Cur >= 1) and (Cur <= LastPreSquashVersion) and (Cur > V) then
+    Exit(Fail(AError, seMigrationFailed,
+      'database is a pre-squash store from a wiped migration',
+      'found v' + IntToStr(Cur) + '; this build expects v' + IntToStr(V) +
+      '. Recover it with scripts/migrate-store.sh against the .pre-squash ' +
+      'archive, or delete ' + FConfig.DatabasePath + ' to start empty'));
 
   for I := 0 to High(FMigrations) do
   begin

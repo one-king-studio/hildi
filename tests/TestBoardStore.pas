@@ -8,6 +8,7 @@ interface
 
 uses
   Classes, SysUtils, fpcunit, testregistry,
+  HildiSQLITE,
   HildiStore, HildiBoard,
   HildiBoardStore,
   ChangesTypes, ChangesStore, HildiChangesStore;
@@ -18,6 +19,7 @@ type
     FDir, FDbPath: string;
     FStore: TSqliteStore;
     FBoard: IBoardStore;
+    function TableExists(const AName: string): Boolean;
     function Entry(const ATopic, ATitle: string;
       AKind: TBoardKind = bkFinding): TBoardEntry;
   public
@@ -68,6 +70,28 @@ begin
   Result.CreatedAt := 1700000000;
 end;
 
+function TBoardStoreTest.TableExists(const AName: string): Boolean;
+var
+  Stmt: Psqlite3_stmt;
+  Sql: AnsiString;
+begin
+  Result := False;
+  FStore.Lock.Enter;
+  try
+    Sql := 'SELECT 1 FROM sqlite_master WHERE type = ''table'' AND name = ?';
+    if sqlite3_prepare_v2(FStore.Db, PAnsiChar(Sql), -1, @Stmt, nil) = SQLITE_OK
+    then
+    begin
+      sqlite3_bind_text(Stmt, 1, PAnsiChar(AnsiString(AName)), Length(AName),
+        SQLiteTransient);
+      Result := sqlite3_step(Stmt) = SQLITE_ROW;
+      sqlite3_finalize(Stmt);
+    end;
+  finally
+    FStore.Lock.Leave;
+  end;
+end;
+
 procedure TBoardStoreTest.SetUp;
 var
   Cfg: TStoreConfig;
@@ -103,7 +127,15 @@ end;
 
 procedure TBoardStoreTest.TestSchemaHasTheBoardTables;
 begin
-  AssertTrue('v14 applied', StoreSchemaVersion >= 14);
+  { The tables must exist on a fresh database, which is what proves the schema
+    was applied. This used to read `StoreSchemaVersion >= 14`, naming the
+    migration that introduced them; the squash collapsed 26 migrations into 1,
+    so there is no v14 to be at, and a version number stopped being evidence of
+    anything. Ask sqlite_master directly instead - it stays true across schema
+    reshuffles and actually checks the thing the name claims. }
+  AssertTrue('board_entries', TableExists('board_entries'));
+  AssertTrue('board_reads', TableExists('board_reads'));
+  AssertTrue('board_lock', TableExists('board_lock'));
 end;
 
 procedure TBoardStoreTest.TestAppendRoundTripsEveryField;
