@@ -161,7 +161,7 @@ store** — the resolver is the seam and nothing else.
 
 ## Phase 3 — the blob store (domain)
 
-- [ ] **3.1** Migration — **check the next free number first; do not trust this
+- [x] **3.1** Migration — **check the next free number first; do not trust this
       paragraph.** When written, v25 was already taken by another lane
       (approvals-unique-includes-bucket), and the next free was **26**. Verify
       against `src/domain/HildiStoreMigrations.pas` immediately before landing:
@@ -174,9 +174,9 @@ store** — the resolver is the seam and nothing else.
       They may share one migration version or take two; either way the ceiling
       moves by one or two.
       A duplicate version is skipped **silently** — no error, no failing test.
-- [ ] **3.2** `TBlobStore` in the domain, as the SPEC declares it. `Put` is
+- [x] **3.2** `TBlobStore` in the domain, as the SPEC declares it. `Put` is
       idempotent by digest; `Get` is for one request and callers must not retain.
-- [ ] **3.3** Tests: same bytes twice ⇒ one row; `get` round-trips; unknown
+- [x] **3.3** Tests: same bytes twice ⇒ one row; `get` round-trips; unknown
       digest ⇒ `beNotFound`; oversized ⇒ `beTooLarge`; non-image ⇒
       `beUnsupportedType`.
 - [ ] **3.4** A migration test asserting versions are unique and contiguous —

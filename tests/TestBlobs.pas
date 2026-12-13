@@ -1,0 +1,278 @@
+unit TestBlobs;
+{ Tests for the blob store: content addressing, dedupe, the derivation cache,
+  and the caps. Real SQLite; hermetic. }
+
+{$mode delphi}{$H+}
+
+interface
+
+uses
+  Classes, SysUtils, fpcunit, testregistry,
+  HildiStore, HildiBlobs, HildiSQLITE, HildiHash;
+
+type
+  TBlobStoreTest = class(TTestCase)
+  private
+    FDir, FDbPath: string;
+    FStore: TSqliteStore;
+    FBlobs: TBlobStore;
+    function TableExists(const AName: string): Boolean;
+    function Png(const AMarker: string): string;
+  public
+    procedure SetUp; override;
+    procedure TearDown; override;
+  published
+    procedure TestSchemaHasBlobsAndAttachments;
+    procedure TestPutThenGetRoundTripsBytesExactly;
+    procedure TestPutIsIdempotentByDigest;
+    procedure TestDigestIsOfTheStoredBytesNotTheOriginal;
+    procedure TestByOriginalDigestFindsTheDerivation;
+    procedure TestUnknownDigestIsNotFound;
+    procedure TestOversizedIsRefusedBeforeStoring;
+    procedure TestUnsupportedMimeIsRefused;
+    procedure TestEmptyDataIsRefused;
+    procedure TestMetadataRoundTrips;
+    procedure TestMetadataRejectsInvalidJson;
+    procedure TestWebpIsRefused;
+  end;
+
+implementation
+
+procedure TBlobStoreTest.SetUp;
+var
+  Cfg: TStoreConfig;
+  Err: TStoreError;
+begin
+  FDir := IncludeTrailingPathDelimiter(GetTempDir) + 'hhblob_' +
+    IntToStr(GetTickCount64);
+  ForceDirectories(FDir);
+  FDbPath := IncludeTrailingPathDelimiter(FDir) + 'blobs.db';
+  Cfg := Default(TStoreConfig);
+  Cfg.DatabasePath := FDbPath;
+  Cfg.BusyTimeoutMs := 5000;
+  FStore := TSqliteStore.Create(Cfg);
+  if not FStore.Open(Err) then
+    raise Exception.Create('open: ' + Err.Message);
+  FBlobs := TBlobStore.Create(FStore);
+end;
+
+procedure TBlobStoreTest.TearDown;
+begin
+  FBlobs.Free;
+  FBlobs := nil;
+  if FStore <> nil then
+  begin
+    FStore.Close;
+    FStore.Free;
+    FStore := nil;
+  end;
+  if FileExists(FDbPath) then
+    DeleteFile(FDbPath);
+  if DirectoryExists(FDir) then
+    RemoveDir(FDir);
+end;
+
+function TBlobStoreTest.TableExists(const AName: string): Boolean;
+var
+  Stmt: TStmt;
+begin
+  Stmt := TStmt.Create(FStore.Db,
+    'SELECT name FROM sqlite_master WHERE type=''table'' AND name = ?');
+  try
+    Stmt.BindText(1, AName);
+    Result := Stmt.Step = SQLITE_ROW;
+  finally
+    Stmt.Free;
+  end;
+end;
+
+{ Bytes that look like an image only in that they contain a NUL - which is the
+  property that would break a text binding. The marker makes two blobs differ. }
+function TBlobStoreTest.Png(const AMarker: string): string;
+begin
+  Result := #137'PNG'#13#10#26#10 + #0#0#0#13'IHDR' + AMarker + #0#255#0;
+end;
+
+procedure TBlobStoreTest.TestSchemaHasBlobsAndAttachments;
+begin
+  { v2 migrated. If this fails the attachments feature has no tables and every
+    later test is meaningless. }
+  AssertTrue('blobs table exists', TableExists('blobs'));
+  AssertTrue('attachments table exists', TableExists('attachments'));
+end;
+
+procedure TBlobStoreTest.TestPutThenGetRoundTripsBytesExactly;
+var
+  Data, Back: string;
+  R, R2: TBlobRef;
+  E: TBlobError;
+begin
+  Data := Png('one');
+  AssertTrue('put', FBlobs.Put(Data, 'image/png', '', '', 0, '', R, E));
+  AssertTrue('get', FBlobs.Get(R.Digest, Back, R2, E));
+  { Byte for byte, INCLUDING the NULs: a text binding would truncate here. }
+  AssertEquals('bytes survive the round trip', Data, Back);
+  AssertEquals('length preserved', Length(Data), Length(Back));
+  AssertEquals('mime', 'image/png', R2.MimeType);
+  AssertEquals('bytes recorded', Length(Data), R2.Bytes);
+end;
+
+procedure TBlobStoreTest.TestPutIsIdempotentByDigest;
+var
+  Data: string;
+  R1, R2: TBlobRef;
+  E: TBlobError;
+  N: Integer;
+  Stmt: TStmt;
+begin
+  Data := Png('dup');
+  AssertTrue('first', FBlobs.Put(Data, 'image/png', '', '', 0, '', R1, E));
+  AssertTrue('second', FBlobs.Put(Data, 'image/png', '', '', 0, '', R2, E));
+  AssertEquals('same digest', R1.Digest, R2.Digest);
+
+  Stmt := TStmt.Create(FStore.Db, 'SELECT count(*) FROM blobs');
+  try
+    { Step FIRST: the column readers are meaningless before a row is current. }
+    if Stmt.Step <> SQLITE_ROW then
+      raise Exception.Create('count query returned no row');
+    N := Stmt.ColInt(0);
+  finally
+    Stmt.Free;
+  end;
+  AssertEquals('storing twice stores once', 1, N);
+end;
+
+procedure TBlobStoreTest.TestDigestIsOfTheStoredBytesNotTheOriginal;
+var
+  Data, OrigDigest, Back: string;
+  R, R2: TBlobRef;
+  E: TBlobError;
+begin
+  { The distinction the whole table exists for: `digest` identifies what is
+    SENT, `orig_digest` what was ATTACHED. For an optimized image they differ. }
+  Data := Png('optimized');
+  OrigDigest := Sha256Hex(Png('original-huge'));
+  AssertTrue('put', FBlobs.Put(Data, 'image/png', '', OrigDigest, 99999, '',
+    R, E));
+
+  AssertEquals('digest is of the stored bytes', Sha256Hex(Data), R.Digest);
+  AssertEquals('orig_digest kept', OrigDigest, R.OrigDigest);
+  AssertTrue('the two differ', R.Digest <> R.OrigDigest);
+  AssertTrue('marked optimized', R.Optimized);
+
+  { NOTE: a SEPARATE ref for the out param, deliberately. FPC clears an `out`
+    record at routine entry, so Get(R.Digest, Back, R, E) would blank R.Digest
+    before the function body ran and fail on a blob that is present. That is a
+    caller-side hazard, not a store bug, and the signature cannot protect
+    against it. }
+  AssertTrue('get', FBlobs.Get(R.Digest, Back, R2, E));
+  AssertEquals('stored bytes are the optimized ones', Data, Back);
+end;
+
+procedure TBlobStoreTest.TestByOriginalDigestFindsTheDerivation;
+var
+  Data, Orig, Found: string;
+  R: TBlobRef;
+  E: TBlobError;
+begin
+  Data := Png('derived');
+  Orig := Sha256Hex(Png('source'));
+  AssertFalse('not seen before', FBlobs.ByOriginalDigest(Orig, Found));
+
+  AssertTrue('put', FBlobs.Put(Data, 'image/png', '', Orig, 100, '', R, E));
+  AssertTrue('now found', FBlobs.ByOriginalDigest(Orig, Found));
+  AssertEquals('points at the stored blob', R.Digest, Found);
+end;
+
+procedure TBlobStoreTest.TestUnknownDigestIsNotFound;
+var
+  Data, R2: string;
+  R: TBlobRef;
+  E: TBlobError;
+begin
+  AssertFalse('get fails', FBlobs.Get('deadbeef', Data, R, E));
+  AssertEquals('beNotFound', Ord(beNotFound), Ord(E));
+  AssertFalse('exists is false', FBlobs.Exists('deadbeef'));
+  AssertFalse('empty digest is not found', FBlobs.Get('', R2, R, E));
+end;
+
+procedure TBlobStoreTest.TestOversizedIsRefusedBeforeStoring;
+var
+  Big: string;
+  R: TBlobRef;
+  E: TBlobError;
+  Small: TBlobStore;
+begin
+  Big := Png('big');
+  Small := TBlobStore.Create(FStore, 8);   // ridiculously small cap
+  try
+    AssertFalse('refused', Small.Put(Big, 'image/png', '', '', 0, '', R, E));
+    AssertEquals('beTooLarge', Ord(beTooLarge), Ord(E));
+    AssertFalse('nothing written', FBlobs.Exists(Sha256Hex(Big)));
+  finally
+    Small.Free;
+  end;
+end;
+
+procedure TBlobStoreTest.TestUnsupportedMimeIsRefused;
+var
+  R: TBlobRef;
+  E: TBlobError;
+begin
+  AssertFalse('refused', FBlobs.Put(Png('x'), 'application/pdf', '', '', 0, '',
+    R, E));
+  AssertEquals('beUnsupportedType', Ord(beUnsupportedType), Ord(E));
+end;
+
+procedure TBlobStoreTest.TestWebpIsRefused;
+var
+  R: TBlobRef;
+  E: TBlobError;
+begin
+  { fcl-image has no WebP decoder, so a WebP could be stored but never measured
+    or resized - every size limit would silently not apply to it. }
+  AssertFalse('webp refused', FBlobs.Put(Png('w'), 'image/webp', '', '', 0, '',
+    R, E));
+  AssertEquals('beUnsupportedType', Ord(beUnsupportedType), Ord(E));
+  AssertTrue('png still allowed', IsSupportedImageMime('image/png'));
+  AssertTrue('jpeg allowed', IsSupportedImageMime('image/JPEG'));
+  AssertFalse('pdf not', IsSupportedImageMime('application/pdf'));
+end;
+
+procedure TBlobStoreTest.TestEmptyDataIsRefused;
+var
+  R: TBlobRef;
+  E: TBlobError;
+begin
+  AssertFalse('refused', FBlobs.Put('', 'image/png', '', '', 0, '', R, E));
+  AssertEquals('beReadFailed', Ord(beReadFailed), Ord(E));
+end;
+
+procedure TBlobStoreTest.TestMetadataRoundTrips;
+var
+  R, R2: TBlobRef;
+  Data: string;
+  E: TBlobError;
+begin
+  Data := Png('meta');
+  AssertTrue('put', FBlobs.Put(Data, 'image/png', '{"width":1568,"height":882}',
+    '', 0, '', R, E));
+  AssertTrue('get', FBlobs.Get(R.Digest, Data, R2, E));
+  AssertEquals('metadata preserved', '{"width":1568,"height":882}',
+    R2.MetadataJson);
+end;
+
+procedure TBlobStoreTest.TestMetadataRejectsInvalidJson;
+var
+  R: TBlobRef;
+  E: TBlobError;
+begin
+  { The CHECK is real validation, not decoration: the vendored SQLite has JSON1
+    built in, so a malformed metadata blob cannot reach the table. }
+  AssertFalse('invalid json is rejected',
+    FBlobs.Put(Png('bad'), 'image/png', 'not json', '', 0, '', R, E));
+end;
+
+initialization
+  RegisterTest(TBlobStoreTest);
+end.

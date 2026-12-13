@@ -57,6 +57,16 @@ function sqlite3_bind_int(stmt: Psqlite3_stmt; idx: cint; value: cint): cint;
   cdecl; external 'sqlite3';
 function sqlite3_bind_int64(stmt: Psqlite3_stmt; idx: cint;
   value: sqlite3_int64): cint; cdecl; external 'sqlite3';
+{ BLOBs. Attachments store image bytes, and a picture is not text: it contains
+  0x00 throughout, so binding it as text would truncate or mangle it. The length
+  is explicit for the same reason - SQLite's "NUL-terminated" mode cannot work
+  on data that has NULs inside it. }
+function sqlite3_bind_blob(stmt: Psqlite3_stmt; idx: cint; value: Pointer;
+  n: cint; destructor_: Pointer): cint; cdecl; external 'sqlite3';
+function sqlite3_column_blob(stmt: Psqlite3_stmt; idx: cint): Pointer;
+  cdecl; external 'sqlite3';
+function sqlite3_column_bytes(stmt: Psqlite3_stmt; idx: cint): cint;
+  cdecl; external 'sqlite3';
 { Needed by the provider table, whose parameter columns are NULLABLE on purpose:
   a NULL parameter means "omit the key from the request", which is a different
   thing from a zero. Without bind_null there is no way to express the former. }

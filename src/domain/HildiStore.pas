@@ -489,6 +489,41 @@ type
 function StoreSchemaVersion: Integer;
 { DefaultMigrations comes from HildiStoreMigrations. }
 
+{ --- statement helper --------------------------------------------------- }
+
+type
+  TStmt = class
+  private
+    FStmt: Psqlite3_stmt;
+  public
+    constructor Create(ADb: Psqlite3; const ASQL: string);
+    destructor Destroy; override;
+    function Valid: Boolean;
+    procedure BindText(AIndex: Integer; const AValue: string);
+    procedure BindInt(AIndex: Integer; AValue: Integer);
+    procedure BindInt64(AIndex: Integer; AValue: Int64);
+    { NULLABLE bindings, for a column where NULL is a MEANING rather than a
+      missing value: the provider parameter columns use NULL to say "not
+      configured, omit the key", which a zero cannot express. }
+    procedure BindDouble(AIndex: Integer; AValue: Double);
+    procedure BindNull(AIndex: Integer);
+    { Raw bytes. Attachments store image data in a BLOB column, and a Pascal
+      `string` is the wrong carrier for it: it is a length-carrying byte buffer
+      here, but binding it through BindText would let SQLite treat it as text
+      and apply encoding rules to content that has none. }
+    procedure BindBlob(AIndex: Integer; const AData: string);
+    function Step: Integer;
+    function ColText(AIndex: Integer): string;
+    function ColInt(AIndex: Integer): Integer;
+    function ColInt64(AIndex: Integer): Int64;
+    function ColFloat(AIndex: Integer): Double;
+    { Raw bytes back out. '' when the column is NULL or empty. }
+    function ColBlob(AIndex: Integer): string;
+    { True when the column is SQL NULL. The value readers cannot tell a NULL
+      from a zero, so this is the only reliable way to distinguish them. }
+    function ColIsNull(AIndex: Integer): Boolean;
+  end;
+
 implementation
 
 uses
@@ -529,34 +564,6 @@ begin
     if M[I].Version > Result then
       Result := M[I].Version;
 end;
-
-{ --- statement helper --------------------------------------------------- }
-
-type
-  TStmt = class
-  private
-    FStmt: Psqlite3_stmt;
-  public
-    constructor Create(ADb: Psqlite3; const ASQL: string);
-    destructor Destroy; override;
-    function Valid: Boolean;
-    procedure BindText(AIndex: Integer; const AValue: string);
-    procedure BindInt(AIndex: Integer; AValue: Integer);
-    procedure BindInt64(AIndex: Integer; AValue: Int64);
-    { NULLABLE bindings, for a column where NULL is a MEANING rather than a
-      missing value: the provider parameter columns use NULL to say "not
-      configured, omit the key", which a zero cannot express. }
-    procedure BindDouble(AIndex: Integer; AValue: Double);
-    procedure BindNull(AIndex: Integer);
-    function Step: Integer;
-    function ColText(AIndex: Integer): string;
-    function ColInt(AIndex: Integer): Integer;
-    function ColInt64(AIndex: Integer): Int64;
-    function ColFloat(AIndex: Integer): Double;
-    { True when the column is SQL NULL. The value readers cannot tell a NULL
-      from a zero, so this is the only reliable way to distinguish them. }
-    function ColIsNull(AIndex: Integer): Boolean;
-  end;
 
 constructor TStmt.Create(ADb: Psqlite3; const ASQL: string);
 begin
@@ -611,6 +618,35 @@ begin
     Result := ''
   else
     Result := string(AnsiString(P));
+end;
+
+procedure TStmt.BindBlob(AIndex: Integer; const AData: string);
+begin
+  { sqlite3_bind_blob with a NEGATIVE length means "the data is NUL-terminated",
+    which is wrong for image bytes - a PNG contains 0x00 throughout. The length
+    must be explicit, and SQLITE_TRANSIENT makes SQLite copy it, so the buffer
+    need not outlive this call. }
+  if AData = '' then
+    sqlite3_bind_blob(FStmt, AIndex, nil, 0, SQLiteTransient)
+  else
+    sqlite3_bind_blob(FStmt, AIndex, PAnsiChar(AData), Length(AData),
+      SQLiteTransient);
+end;
+
+function TStmt.ColBlob(AIndex: Integer): string;
+var
+  P: Pointer;
+  N: Integer;
+begin
+  { Length first, then the pointer: a zero-length blob returns nil with any
+    pointer value, so reading the pointer alone cannot distinguish empty from
+    NULL - and both must read as ''. }
+  N := sqlite3_column_bytes(FStmt, AIndex);
+  P := sqlite3_column_blob(FStmt, AIndex);
+  if (N <= 0) or (P = nil) then
+    Exit('');
+  SetLength(Result, N);
+  Move(P^, Result[1], N);
 end;
 
 function TStmt.ColInt(AIndex: Integer): Integer;begin

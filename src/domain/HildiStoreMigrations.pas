@@ -58,7 +58,7 @@ implementation
 function DefaultMigrations: TMigrationArray;
 begin
   Result := nil;
-  SetLength(Result, 1);
+  SetLength(Result, 2);
   Result[0].Version := 1;
   Result[0].Name := 'consolidated schema (squashed from v26)';
   Result[0].Statements := [
@@ -115,6 +115,52 @@ begin
       'created_at, updated_at) VALUES (''hildi'', '''', '''', '''', 1, 0, 0)',
     'CREATE INDEX idx_approvals_scope ON approvals (scope, workspace_id, session_id)',
     'CREATE INDEX idx_approvals_bucket ON approvals (bucket)'
+  ];
+
+  { v2: attachments (SPEC Amendment 5). Two tables.
+
+    `blobs` holds ONLY the optimized bytes - the original is never stored, so
+    `orig_*` columns are facts about a discarded file, never a way to get it
+    back. `digest` identifies what is SENT, `orig_digest` what was ATTACHED;
+    for an optimized image the two differ, and `ByOriginalDigest` uses the
+    latter to skip re-deriving on a repeat attach.
+
+    `metadata` is JSON because `data` is a generic blob: a column per file type
+    does not generalise (images have width/height, audio would have
+    duration/channels). The CHECK is real validation - the vendored SQLite is
+    3.53.4, where json_valid is built in.
+
+    `attachments` is the join and the presentation record: `local_path` answers
+    "which file was that?" in a transcript. No mime/dimensions here - for a
+    blob they are read from `blobs`, and duplicating them would create two
+    homes for one fact.}
+  Result[1].Version := 2;
+  Result[1].Name := 'attachments: blobs and the message join';
+  Result[1].Statements := [
+    'CREATE TABLE blobs (' +
+      'digest TEXT PRIMARY KEY, ' +
+      'mime TEXT NOT NULL, ' +
+      'data BLOB NOT NULL, ' +
+      'bytes INTEGER NOT NULL, ' +
+      'metadata TEXT NOT NULL DEFAULT ''{}'' CHECK (json_valid(metadata)), ' +
+      'orig_digest TEXT NOT NULL DEFAULT '''', ' +
+      'orig_mime TEXT NOT NULL DEFAULT '''', ' +
+      'orig_bytes INTEGER NOT NULL DEFAULT 0, ' +
+      'orig_metadata TEXT NOT NULL DEFAULT ''{}'' ' +
+      'CHECK (json_valid(orig_metadata)), ' +
+      'optimized INTEGER NOT NULL DEFAULT 0, ' +
+      'created_at INTEGER NOT NULL)',
+    'CREATE INDEX idx_blobs_orig ON blobs (orig_digest)',
+    'CREATE TABLE attachments (' +
+      'message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE, ' +
+      'position INTEGER NOT NULL, ' +
+      'source INTEGER NOT NULL, ' +
+      'ref TEXT NOT NULL, ' +
+      'local_path TEXT NOT NULL DEFAULT '''', ' +
+      'detail TEXT NOT NULL DEFAULT '''', ' +
+      'created_at INTEGER NOT NULL, ' +
+      'PRIMARY KEY (message_id, position))',
+    'CREATE INDEX idx_attachments_message ON attachments (message_id, position)'
   ];
 end;
 

@@ -55,6 +55,7 @@ uses
   HildiBoard, HildiBoardStore, TestBoardStore,
   HildiBoardTools, TestBoardTools,
   HildiTasks, HildiTasksStore, TestTasksStore,
+  TestBlobs,
   HildiTasksTools, TestTasksTools, TestFeaturesIndex,
   HildiCoordination, TestCoordination,
   HildiChangesRecorder, TestChangesRecorder,
