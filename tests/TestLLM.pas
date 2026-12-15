@@ -61,6 +61,8 @@ type
     { Request parameters: absent means omitted, never a sentinel. }
     procedure TestNoParameterKeysByDefault;
     procedure TestTemperatureZeroIsSent;
+    procedure TestReasoningEffortFromEnv;
+    procedure TestReasoningEffortUnsetIsOmitted;
     procedure TestEachNumericParameterIsSerialised;
     procedure TestStopBecomesAnArray;
     procedure TestEmptyStopIsOmitted;
@@ -182,6 +184,7 @@ begin
   SetEnv('HILDI_LLM_FREQUENCY_PENALTY', '');
   SetEnv('HILDI_LLM_PRESENCE_PENALTY', '');
   SetEnv('HILDI_LLM_SEED', '');
+  SetEnv('HILDI_LLM_REASONING_EFFORT', '');
   SetEnv('HILDEGARD_LLM_TEMPERATURE', '');
 end;
 
@@ -456,6 +459,67 @@ begin
       AssertTrue('present', V <> nil);
       AssertEquals('a number', Ord(jtNumber), Ord(V.JSONType));
       AssertEquals('zero', 0.0, V.AsFloat);
+    finally
+      Root.Free;
+    end;
+  finally
+    Client.Free;
+    Fake.Free;
+  end;
+end;
+
+procedure TLLMClientTest.TestReasoningEffortFromEnv;
+var
+  Fake: TFakeTransport;
+  Client: TLLMClient;
+  Res: TChatResult;
+  Err: TLLMError;
+  Root: TJSONObject;
+  V: TJSONData;
+begin
+  { reasoning_effort was agent-only: the store column and the /agent form were
+    the sole sources, so it could not be set from .env or the shell at all. }
+  SetEnv('HILDI_LLM_REASONING_EFFORT', 'medium');
+  Client := MakeClient(Fake, 'm', 'k');
+  try
+    Fake.AddChunk(FinishFrame('stop'));
+    Fake.AddChunk(DoneFrame);
+    AssertTrue('complete', Client.Complete(UserRequest('hi'), nil, Res, Err));
+    Root := TJSONObject(GetJSON(Fake.LastBody));
+    try
+      V := Root.Find('reasoning_effort');
+      AssertTrue('present', V <> nil);
+      AssertEquals('as a string', Ord(jtString), Ord(V.JSONType));
+      AssertEquals('the value from the environment', 'medium', V.AsString);
+    finally
+      Root.Free;
+    end;
+  finally
+    Client.Free;
+    Fake.Free;
+  end;
+end;
+
+procedure TLLMClientTest.TestReasoningEffortUnsetIsOmitted;
+var
+  Fake: TFakeTransport;
+  Client: TLLMClient;
+  Res: TChatResult;
+  Err: TLLMError;
+  Root: TJSONObject;
+begin
+  { Whitespace is unset, not a value: the key must be absent from the body so
+    the provider applies its own default. A blank effort string sent verbatim
+    would be a malformed request on a provider that validates the field. }
+  SetEnv('HILDI_LLM_REASONING_EFFORT', '   ');
+  Client := MakeClient(Fake, 'm', 'k');
+  try
+    Fake.AddChunk(FinishFrame('stop'));
+    Fake.AddChunk(DoneFrame);
+    AssertTrue('complete', Client.Complete(UserRequest('hi'), nil, Res, Err));
+    Root := TJSONObject(GetJSON(Fake.LastBody));
+    try
+      AssertTrue('no key when unset', Root.Find('reasoning_effort') = nil);
     finally
       Root.Free;
     end;

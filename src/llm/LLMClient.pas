@@ -370,6 +370,13 @@ begin
       V := GetEnvironmentVariable('FIREWORKS_API_KEY');
     Result.ApiKey := V;
   end;
+  { reasoning_effort is FREE TEXT, not an enum: Fireworks documents values like
+    "medium" but nothing enumerates them, and a provider that ignores the field
+    is harmless. So it is trimmed and otherwise passed through - a typo costs an
+    unchanged response, not a rejected request. Empty (or whitespace) means
+    unset, so the key is omitted from the body entirely. }
+  if Result.ReasoningEffort = '' then
+    Result.ReasoningEffort := Trim(GetEnvLegacy('HILDI_LLM_REASONING_EFFORT'));
   if Result.ConnectTimeoutMs <= 0 then
     Result.ConnectTimeoutMs := DefaultConnectTimeoutMs;
   if Result.ReadTimeoutMs <= 0 then

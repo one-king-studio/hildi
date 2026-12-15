@@ -564,6 +564,11 @@ begin
     AConfig.Seed := EnvConfig.Seed;
   if Length(AConfig.Stop) = 0 then
     AConfig.Stop := EnvConfig.Stop;
+  { The agent's value was assigned above, so this only fills an EMPTY one -
+    the same "environment fills only what is still empty" rule as every other
+    field here. Applied AFTER the agent so an agent's explicit effort wins. }
+  if AConfig.ReasoningEffort = '' then
+    AConfig.ReasoningEffort := EnvConfig.ReasoningEffort;
 
   { A stored provider we cannot name in the registry would build a client that
     silently speaks the wrong dialect - the exact failure the seam exists to

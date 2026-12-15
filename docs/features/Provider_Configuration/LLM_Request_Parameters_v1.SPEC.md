@@ -87,6 +87,7 @@ function ResolveLLMConfig(const AConfig: TLLMConfig;
 | `HILDI_LLM_FREQUENCY_PENALTY` | `frequency_penalty` | float | −2–2 |
 | `HILDI_LLM_PRESENCE_PENALTY` | `presence_penalty` | float | −2–2 |
 | `HILDI_LLM_SEED` | `seed` | integer | ≥ 0 |
+| `HILDI_LLM_REASONING_EFFORT` | `reasoning_effort` | string | free text (e.g. `low`/`medium`/`high`) |
 
 All carry the `GetEnvLegacy` fallback to the `HILDEGARD_LLM_*` spelling, matching
 `HILDI_LLM_MODEL` and `HILDI_LLM_API_KEY`.
