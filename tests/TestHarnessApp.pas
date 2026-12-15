@@ -295,6 +295,7 @@ type
     procedure TestResumeRendersTurnDividers;
     procedure TestThoughtShowsDuration;
     procedure TestCtaHintsAreBlank;
+    procedure TestSelectionHint;
     { The ctrl+d segment is conditional on having subagents at all. }
     procedure TestComposerHintsShowCtrlDOnlyWithSubagents;
     procedure TestCoarseScrollTargetMapsSegments;
@@ -2956,11 +2957,41 @@ begin
   Build;
   { No subagents in this session, so the ctrl+d segment is ABSENT: a hint for a
     key that could only open an empty list is noise. The policy itself is pinned
-    separately by TestComposerHintsShowCtrlDOnlyWithSubagents. }
-  AssertEquals('hints without subagents', 'shift+enter newline',
-    FApp.HintsText);
+    separately by TestComposerHintsShowCtrlDOnlyWithSubagents.
+
+    The line now LEADS with the active selection (agent · model · effort). The
+    model comes from the environment, so it is not named here - the ordering is
+    what this asserts, and the formatting is pinned by TestSelectionHint. }
+  AssertTrue('the base hints are present: ' + FApp.HintsText,
+    Pos('shift+enter newline', FApp.HintsText) > 0);
+  AssertFalse('no ctrl+d without subagents',
+    Pos('ctrl+d', FApp.HintsText) > 0);
   AssertFalse('hints are not in the status bar',
     Pos('newline', FApp.StatusText) > 0);
+  { A selection is present whenever a model resolves, and it precedes the keys. }
+  if FApp.HintsText <> 'shift+enter newline' then
+    AssertTrue('the selection leads the line: ' + FApp.HintsText,
+      Pos('shift+enter', FApp.HintsText) > 1);
+end;
+
+procedure THarnessAppTest.TestSelectionHint;
+begin
+  { agent · model · effort, each part omitted when empty, the model shortened to
+    its final path component - a Fireworks id is unreadable at full length in a
+    toolbar. Pure, so it is pinned without a widget. The formatter lives in the
+    VIEW unit: the app no longer carries its own copy, which is how two formats
+    drift apart. }
+  AssertEquals('all three', 'hildi · m1 · medium',
+    SelectionHintText('hildi', 'm1', 'medium'));
+  AssertEquals('model shortened', 'hildi · deepseek · high',
+    SelectionHintText('hildi', 'accounts/fireworks/models/deepseek', 'high'));
+  AssertEquals('no effort', 'hildi · m1', SelectionHintText('hildi', 'm1', ''));
+  AssertEquals('no agent', 'm1 · high', SelectionHintText('', 'm1', 'high'));
+  AssertEquals('model only', 'm1', SelectionHintText('', 'm1', ''));
+  AssertEquals('nothing configured', '', SelectionHintText('', '', ''));
+  { No stray separators when a middle part is empty. }
+  AssertEquals('agent and effort, no model', 'hildi · high',
+    SelectionHintText('hildi', '', 'high'));
 end;
 
 procedure THarnessAppTest.TestComposerHintsShowCtrlDOnlyWithSubagents;

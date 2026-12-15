@@ -209,6 +209,10 @@ type
     FStatusText: string;
     FStatsText: string;
     FHintsText: string;
+    { The active selection as shown in the composer hint: agent · model · effort.
+      Recomputed in UpdateStats, because the active agent can change between
+      turns. '' for an install that configured nothing. }
+    FSelection: string;
     FStateLabel: string;
     FInterruptPending: Boolean;
     FInterruptAt: Int64;
@@ -645,7 +649,8 @@ function SessionDisplayName(const ALabel, ATitle, ASessionId: string): string;
 { The composer's hint line: the base hints, plus the ctrl+d segment only when the
   session has subagents to show. Pure, so the policy is testable without a widget
   - and so nobody re-introduces an inert key hint by hardcoding it. }
-function ComposerHints(AHasSubagents: Boolean): string;
+function ComposerHints(AHasSubagents: Boolean;
+  const ASelection: string = ''): string;
 
 { Order session rows so each delegated child follows its parent, indenting the
   child's title. Pure, so the nesting policy is testable without a modal. }
@@ -1256,7 +1261,8 @@ begin
     Title := 'Hildi · ' + FSession.Model
   else
     Title := 'Hildi';
-  FPanel := TChatPanel.Create(FTheme, Title, ComposerHints(FRoster.Count > 0));
+  FPanel := TChatPanel.Create(FTheme, Title,
+    ComposerHints(FRoster.Count > 0, FSelection));
   FPanel.Stream.OnToggle := Invalidate;
   FPanel.Stream.OnFile := StreamFileClicked;
   FPanel.Stream.OnChange := Invalidate;
@@ -1272,7 +1278,7 @@ begin
   FPanel.Palette.SetSingleVerb(PaletteRun, 'select');
   FStatusText := FSession.WorkspaceRoot;
   FPanel.SetStatus(FStatusText);
-  FHintsText := ComposerHints(FRoster.Count > 0);
+  FHintsText := ComposerHints(FRoster.Count > 0, FSelection);
   FPanel.SetHints(FHintsText);
   UpdateCta;
   FAgentList := TAgentList.Create(FTheme, FRoster);
@@ -1711,12 +1717,17 @@ begin
   FStatsText := FormatSessionStats(FSession.SessionTotals);
   FPanel.SetStats(FStatsText);
   UpdateHeader;
+  { THE SELECTION, where the operator can see what the next turn will run with.
+    From the VIEW, not the store: the app is a presentation file and the boundary
+    ratchet forbids it reaching into the domain. */
+  FSelection := FSession.SelectionHint;
   { The checkpoint nudge: advisory only. }
   Context := FSession.SessionTotals.ContextTokens;
   if CheckpointNudgeNeeded(Context, FSession.MaxContextTokens) then
-    FHintsText := ComposerHints(FRoster.Count > 0) + ' · /checkpoint to continue'
+    FHintsText := ComposerHints(FRoster.Count > 0, FSelection) +
+      ' · /checkpoint to continue'
   else
-    FHintsText := ComposerHints(FRoster.Count > 0);
+    FHintsText := ComposerHints(FRoster.Count > 0, FSelection);
   FPanel.SetHints(FHintsText);
   FApp.Invalidate;
 end;
@@ -2743,16 +2754,28 @@ end;
   parent is absent from the list (archived, or filtered out) is treated as a
   root rather than dropped: losing a session silently is worse than showing it
   flat. }
-function ComposerHints(AHasSubagents: Boolean): string;
+function ComposerHints(AHasSubagents: Boolean;
+  const ASelection: string = ''): string;
 begin
+  { The SELECTION leads when there is one: `<agent> · <model> · <effort>`. It is
+    what the next turn will run with, so it belongs where the operator looks
+    before typing. Absent for an install that configured nothing. }
+  Result := '';
+  if ASelection <> '' then
+    Result := ASelection + '   ';
   { The ctrl+d segment is present only when there is something to show. A hint
     for a key that can only open an empty list is noise, and the operator asked
     for it to be absent rather than inert. }
-  Result := CtaHintsBase;
+  Result := Result + CtaHintsBase;
   if AHasSubagents then
     Result := Result + CtaHintsSubagents;
 end;
 
+{ The active selection as one segment: `<agent> · <model> · <effort>`, each part
+  omitted when empty so a partial configuration shows only what it has. The
+  model is reduced to its final path component - a Fireworks id like
+  `accounts/fireworks/models/deepseek-v4p1-flash-1017` is unreadable at full
+  length in a toolbar. Pure, so the formatting is testable without a widget. }
 { Lowercase only the FIRST character, so a passive-action reason reads as the
   object of "Waiting to": "Find related files" -> "find related files". Only the
   first, so proper nouns and tool names keep their case. }
@@ -3921,6 +3944,9 @@ begin
     FAgentFormHost.RequestClose;
     FAgentFormHost.Sync;
     LoadAgents;
+    { The active agent may have changed, and the composer hint leads with the
+      active selection - refresh it or the toolbar names the old agent. }
+    UpdateStats;
     SetState(psReady, 'saved: ' + Res.Name);
   end
   else
@@ -4777,7 +4803,7 @@ begin
           change must refresh them. Without this the ctrl+d segment never
           appeared after the first child spawned - the hint was computed once at
           build time, when the roster was empty. }
-        FHintsText := ComposerHints(FRoster.Count > 0);
+        FHintsText := ComposerHints(FRoster.Count > 0, FSelection);
         FPanel.SetHints(FHintsText);
         if FAgentListShown then
         begin

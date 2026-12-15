@@ -87,6 +87,14 @@ type
     property WorkspaceRoot: string read FWorkspaceRoot;
     { The model the session is configured with, for the UI. }
     property Model: string read FModel;
+    { The active selection as one line for the composer hint:
+      `<agent> · <model> · <effort>`, each part omitted when empty and the model
+      shortened to its final path component. '' when nothing is configured.
+
+      ON THE VIEW BECAUSE IT READS THE STORE. The app is a presentation file and
+      the boundary ratchet forbids it reaching into the domain; the active agent
+      lives in the store, so the read belongs here where Store is already held. }
+    function SelectionHint: string;
     { The context guard in effect: the config, else `HILDI_MAX_CONTEXT_TOKENS`,
       else the default. }
     property MaxContextTokens: Integer read FMaxContextTokens;
@@ -121,6 +129,12 @@ type
     { Frees owned objects. Idempotent. }
     procedure Close;
   end;
+
+{ `<agent> · <model> · <effort>`, each part omitted when empty, the model reduced
+  to its final path component (a Fireworks id is unreadable at full length in a
+  toolbar). Pure, so the formatting is pinned without a widget. Shared by the
+  view's own SelectionHint and by the composer hint that renders it. }
+function SelectionHintText(const AAgent, AModel, AEffort: string): string;
 
 implementation
 
@@ -349,6 +363,54 @@ begin
   Result := Default(TTurnRecord);
   if (FStore <> nil) and (FSessionId <> '') then
     FStore.SessionTotals(FSessionId, Result, Err);
+end;
+
+function SelectionHintText(const AAgent, AModel, AEffort: string): string;
+var
+  M: string;
+  Slash: Integer;
+begin
+  { One definition of the format. The app used to carry its own copy, which is
+    how two formats drift apart. }
+  Result := '';
+  Slash := LastDelimiter('/', AModel);
+  if Slash > 0 then
+    M := Copy(AModel, Slash + 1, MaxInt)
+  else
+    M := AModel;
+  if AAgent <> '' then
+    Result := AAgent;
+  if M <> '' then
+  begin
+    if Result <> '' then
+      Result := Result + ' · ';
+    Result := Result + M;
+  end;
+  if AEffort <> '' then
+  begin
+    if Result <> '' then
+      Result := Result + ' · ';
+    Result := Result + AEffort;
+  end;
+end;
+
+function TSessionView.SelectionHint: string;
+var
+  Row: TAgentRow;
+  Err: TStoreError;
+  Agent, Effort: string;
+begin
+  { Reads the ACTIVE AGENT, which lives in the store - so it belongs here, where
+    Store is already held, and not in the presentation file that renders it. }
+  Agent := '';
+  Effort := '';
+  if FStore <> nil then
+    if FStore.ActiveAgent(Row, Err) then
+    begin
+      Agent := Row.Name;
+      Effort := Row.ReasoningEffort;
+    end;
+  Result := SelectionHintText(Agent, FModel, Effort);
 end;
 
 function TSessionView.Turns: TTurnRecordArray;
