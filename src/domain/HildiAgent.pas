@@ -1600,6 +1600,11 @@ begin
     N := Length(Result.Messages);
     SetLength(Result.Messages, N + 1);
     Result.Messages[N] := Msg;
+    { PERSIST it, so the attachment survives a restart. Without this the blob is
+      stored and orphaned: the bytes are in `blobs` but no message points at
+      them, so on reload the model silently stops seeing the image. This is the
+      message the operator's attachment actually lives on. }
+    FStore.Append(Msg);
   end;
   { Dynamic context from the providers (the skills manifest, ...) and the
     prompt-injection guard ride the current user turn. Built here, on the way

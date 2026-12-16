@@ -25,7 +25,8 @@ type
     FCurrentRequestId: Int64;
     procedure Write(const ARole: TMessageRole; const AContent,
       AToolCallId, AToolName, AToolArguments, AToolReason: string;
-      AToolOk: Boolean; ADurationMs: Int64);
+      AToolOk: Boolean; ADurationMs: Int64;
+      const AAttachments: TAttachmentArray);
     function CapToolResult(const ARec: TMessageRecord): string;
     function Compose: TChatMessageArray;
   public
@@ -92,7 +93,8 @@ end;
 
 procedure TSqliteConversationStore.Write(const ARole: TMessageRole;
   const AContent, AToolCallId, AToolName, AToolArguments, AToolReason: string;
-  AToolOk: Boolean; ADurationMs: Int64);
+  AToolOk: Boolean; ADurationMs: Int64;
+  const AAttachments: TAttachmentArray);
 var
   Rec: TMessageRecord;
   Err: TStoreError;
@@ -109,6 +111,10 @@ begin
   Rec.ToolReason := AToolReason;
   Rec.ToolOk := AToolOk;
   Rec.DurationMs := ADurationMs;
+  { The attachment REFERENCES, never bytes. Without this the blob is stored and
+    orphaned: the bytes are on disk but nothing points at them, so after a reload
+    the model silently stops seeing the image. }
+  Rec.Attachments := AAttachments;
   { IConversationStore has no error channel; a failed append is dropped rather
     than raised into the loop. }
   FStore.AppendMessage(Rec, Err);
@@ -121,9 +127,10 @@ var
 begin
   case AMessage.Role of
     crSystem:
-      Write(mrSystem, AMessage.Content, '', '', '', '', False, 0);
+      Write(mrSystem, AMessage.Content, '', '', '', '', False, 0, nil);
     crUser:
-      Write(mrUser, AMessage.Content, '', '', '', '', False, 0);
+      Write(mrUser, AMessage.Content, '', '', '', '', False, 0,
+        AMessage.Attachments);
     crAssistant:
       begin
         { An assistant message that only carried tool calls has no content, so
@@ -131,7 +138,7 @@ begin
           from the tool calls that follow. }
         if AMessage.Content <> '' then
           Write(mrAssistant, AMessage.Content, '', '', '', '', False,
-            AMessage.DurationMs);
+            AMessage.DurationMs, nil);
         for I := 0 to High(AMessage.ToolCalls) do
         begin
           Reason := '';
@@ -139,12 +146,12 @@ begin
             ReasonError);
           Write(mrToolCall, '', AMessage.ToolCalls[I].Id,
             AMessage.ToolCalls[I].Name, AMessage.ToolCalls[I].Arguments,
-            Reason, False, 0);
+            Reason, False, 0, nil);
         end;
       end;
     crTool:
       Write(mrTool, AMessage.Content, AMessage.ToolCallId, AMessage.ToolName,
-        '', '', AMessage.ToolOk, AMessage.DurationMs);
+        '', '', AMessage.ToolOk, AMessage.DurationMs, nil);
   end;
 end;
 
@@ -152,13 +159,13 @@ procedure TSqliteConversationStore.AppendReasoning(const AText: string;
   ADurationMs: Int64);
 begin
   if AText <> '' then
-    Write(mrReasoning, AText, '', '', '', '', False, ADurationMs);
+    Write(mrReasoning, AText, '', '', '', '', False, ADurationMs, nil);
 end;
 
 procedure TSqliteConversationStore.AppendError(const AMessage,
   ADetail: string);
 begin
-  Write(mrError, AMessage, '', '', ADetail, '', False, 0);
+  Write(mrError, AMessage, '', '', ADetail, '', False, 0, nil);
 end;
 
 procedure TSqliteConversationStore.AppendAmbient(const AText, ARefSessionId,
@@ -373,6 +380,11 @@ begin
           Msg := Default(TChatMessage);
           Msg.Role := crUser;
           Msg.Content := Tail[I].Content;
+          { The attachment REFERENCES come back from the join table. Without
+            this the image is stored and orphaned - present on disk, invisible
+            to the model after a reload. They stay references here; the resolver
+            turns a digest into a data URI at send time. }
+          Msg.Attachments := Tail[I].Attachments;
           AddMessage(Result, Msg);
         end;
       mrAmbient:

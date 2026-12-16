@@ -782,6 +782,62 @@ begin
 end;
 
 
+{ The type-specific facts of an attachment, as JSON.
+
+  `attachments` is a GENERIC file table - an entry may be an image, audio or a
+  PDF - so a column per file type does not generalise (width/height would be 0
+  for every non-image). This is the same JSON convention `blobs.metadata` uses.
+
+  These live on the REFERENCE, not only on the blob, because the case that
+  matters most is an UNREADABLE blob: a placeholder has to name the digest AND
+  the dimensions, and the dimensions cannot come from a blob that cannot be
+  read. Absent keys mean unknown - a URL source has none, since nothing fetches
+  it to measure. }
+function AttachmentMetadataJson(const AAttachment: TAttachment): string;
+var
+  Obj: TJSONObject;
+begin
+  Obj := TJSONObject.Create;
+  try
+    if AAttachment.Width > 0 then
+      Obj.Add('width', AAttachment.Width);
+    if AAttachment.Height > 0 then
+      Obj.Add('height', AAttachment.Height);
+    if AAttachment.MimeType <> '' then
+      Obj.Add('mime', AAttachment.MimeType);
+    Result := Obj.AsJSON;
+  finally
+    Obj.Free;
+  end;
+end;
+
+procedure ParseAttachmentMetadata(const AJson: string;
+  var AAttachment: TAttachment);
+var
+  Data: TJSONData;
+begin
+  if AJson = '' then
+    Exit;
+  Data := nil;
+  try
+    { Malformed metadata is not worth failing a load over: the reference still
+      resolves, it just cannot name the dimensions. }
+    try
+      Data := GetJSON(AJson);
+    except
+      Exit;
+    end;
+    if Data is TJSONObject then
+    begin
+      AAttachment.Width := TJSONObject(Data).Get('width', 0);
+      AAttachment.Height := TJSONObject(Data).Get('height', 0);
+      AAttachment.MimeType := TJSONObject(Data).Get('mime', '');
+    end;
+  finally
+    Data.Free;
+  end;
+end;
+
 function TSqliteStore.WriteAttachments(AMessageId: Int64;
   const AAtts: TAttachmentArray; out AError: TStoreError): Boolean;
 var
@@ -799,7 +855,7 @@ begin
   begin
     Stmt := TStmt.Create(FDb,
       'INSERT INTO attachments (message_id, position, source, ref, local_path, ' +
-      'detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)');
+      'detail, metadata, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
     try
       if not Stmt.Valid then
         Exit(Fail(AError, seError, 'could not write attachment', DbErrorText));
@@ -811,7 +867,12 @@ begin
         It records intent, not a promise the file still exists. }
       Stmt.BindText(5, '');
       Stmt.BindText(6, AAtts[I].Detail);
-      Stmt.BindInt64(7, NowMs);
+      { The type-specific facts travel on the REFERENCE as JSON, not as columns:
+        `attachments` is a generic file table, so width/height would be 0 for
+        every non-image. Same convention as blobs.metadata. They live here
+        because a placeholder must name the dimensions of a blob it CANNOT read. }
+      Stmt.BindText(7, AttachmentMetadataJson(AAtts[I]));
+      Stmt.BindInt64(8, NowMs);
       if Stmt.Step <> SQLITE_DONE then
         Exit(Fail(AError, seError, 'could not write attachment', DbErrorText));
     finally
@@ -827,7 +888,7 @@ var
 begin
   Result := nil;
   Stmt := TStmt.Create(FDb,
-    'SELECT source, ref, detail, local_path FROM attachments ' +
+    'SELECT source, ref, detail, local_path, metadata FROM attachments ' +
     'WHERE message_id = ? ORDER BY position');
   try
     if not Stmt.Valid then
@@ -840,9 +901,10 @@ begin
       Result[N].Source := TAttachmentSource(Stmt.ColInt(0));
       Result[N].Ref := Stmt.ColText(1);
       Result[N].Detail := Stmt.ColText(2);
-      { Width/Height/MimeType are NOT stored here: for a blob they are read from
-        `blobs` at hydration time, and duplicating them would create two homes
-        for one fact. }
+      { The type-specific facts come back as JSON: a placeholder can name the
+        file even when the blob is gone. Absent keys mean unknown (a URL source
+        has none - nothing fetches it to measure). }
+      ParseAttachmentMetadata(Stmt.ColText(4), Result[N]);
       Inc(N);
     end;
   finally

@@ -249,6 +249,7 @@ erDiagram
         text ref "blob digest or https URL"
         text local_path "the file it came from"
         text detail
+        text metadata "JSON, type-specific (v3)"
     }
     blobs {
         text digest PK "sha256 of OPTIMIZED bytes"

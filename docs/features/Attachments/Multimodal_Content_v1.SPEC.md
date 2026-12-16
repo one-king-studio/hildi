@@ -274,6 +274,8 @@ CREATE TABLE attachments (
   ref        TEXT    NOT NULL,   -- blob digest, or https URL
   local_path TEXT    NOT NULL DEFAULT '',  -- the file it came from, for display
   detail     TEXT    NOT NULL DEFAULT '',
+  metadata   TEXT    NOT NULL DEFAULT '{}'  -- JSON, type-specific (v3)
+             CHECK (json_valid(metadata)),
   created_at INTEGER NOT NULL,
   PRIMARY KEY (message_id, position)
 );
@@ -284,10 +286,21 @@ CREATE INDEX idx_attachments_message ON attachments (message_id, position);
 writes unoptimized bytes; `optimized = 0` means "it was already within every
 limit and nothing needed to change", not "we skipped it".
 
-**Mime and dimensions are not duplicated on `attachments`.** For `asBlob` they
-are read from `blobs`; for `asUrl` they are unknown in v1, because nothing
-fetches a remote URL to measure it. Two homes for one fact is the bug class this
-design removed from `Content` — it does not get reintroduced here.
+**The reference carries its own `metadata`, as JSON** — `{"width":1155,
+"height":600}` for an image. Not columns: `attachments` is a GENERIC file table
+(an entry may be an image, audio, or a PDF), so width/height would be 0 for
+every other kind. Same convention as `blobs.metadata`, and the same
+`CHECK (json_valid(...))`.
+
+This REPLACES an earlier rule that said the facts were *not* duplicated on the
+attachment. That rule was wrong for the case that matters most: an UNREADABLE
+blob. A placeholder has to name the digest AND the dimensions, and the
+dimensions cannot be read from a blob that cannot be read — so they have to be
+on the reference. `blobs.metadata` describes what is stored; this describes what
+was attached, and the reference must survive the blob being gone.
+
+For `asUrl` the facts are unknown in v1, because nothing fetches a remote URL to
+measure it. Absent keys mean unknown.
 
 `local_path` is the operator-facing display fact: it answers "which file was
 that?" in a transcript. It records intent, not a promise the file still exists;

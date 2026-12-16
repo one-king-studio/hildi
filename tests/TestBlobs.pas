@@ -9,7 +9,8 @@ interface
 uses
   Classes, SysUtils, fpcunit, testregistry,
   HildiStore, HildiBlobs, HildiSQLITE, HildiHash, HildiImageResolver,
-  HildiSession, LLMClient, HildiImages, Math, HildiAgent;
+  HildiSession, HildiSessionStore, LLMClient, HildiImages, Math,
+  HildiAgent;
 
 type
   TBlobStoreTest = class(TTestCase)
@@ -21,6 +22,10 @@ type
     function Png(const AMarker: string): string;
     function TinyPng: string;
     function WriteTemp(const AName, AData: string): string;
+    { Append one message carrying AAtts THROUGH THE CONVERSATION STORE and read
+      it back. The layer that was silently dropping attachments. }
+    function ConvoRoundTrip(
+      const AAtts: TAttachmentArray): TChatMessageArray;
     { Append one user message carrying AAtts, then reload the session. The
       round trip is what proves persistence, so both tests share it. }
     function RoundTripMessage(
@@ -72,6 +77,10 @@ type
     procedure TestPlaceholderNamesDigestAndDimensions;
     procedure TestMmFileUrlIsRefused;
     procedure TestAnHttpsUrlIsStillPassedThrough;
+    { The link that was missing: an attachment must survive the CONVERSATION
+      STORE layer, not just the store beneath it. This is the restart test. }
+    procedure TestConversationStorePersistsAttachments;
+    procedure TestReloadedAttachmentsHydrateToADataUri;
   end;
 
 implementation
@@ -787,6 +796,96 @@ begin
   try
     AssertTrue('resolved', Res.Resolve(A, Url, Reason));
     AssertEquals('verbatim', 'https://example.test/ok.png', Url);
+  finally
+    Res.Free;
+  end;
+end;
+
+{ --- The conversation-store round trip (the link that was missing) -------- }
+
+function TBlobStoreTest.ConvoRoundTrip(
+  const AAtts: TAttachmentArray): TChatMessageArray;
+var
+  WsId: Integer;
+  SessionId: string;
+  E: TStoreError;
+  Msg: TChatMessage;
+  Convo: TSqliteConversationStore;
+begin
+  AssertTrue('workspace', FStore.EnsureWorkspace('/tmp', WsId, E));
+  AssertTrue('session', FStore.CreateSession(WsId, SessionId, E));
+
+  Convo := TSqliteConversationStore.Create(FStore, SessionId, 0);
+  try
+    Msg := Default(TChatMessage);
+    Msg.Role := crUser;
+    Msg.Content := 'Attached image:';
+    Msg.Attachments := AAtts;
+    { Append through the CONVERSATION STORE - the layer that was dropping them. }
+    Convo.Append(Msg);
+    Result := Convo.Messages;
+  finally
+    Convo.Free;
+  end;
+end;
+
+procedure TBlobStoreTest.TestConversationStorePersistsAttachments;
+var
+  Atts: TAttachmentArray;
+  Rows: TChatMessageArray;
+  R: TBlobRef;
+  E: TBlobError;
+begin
+  AssertTrue('put', FBlobs.Put(Png('convo'), 'image/png', '', '', 0, '', R, E));
+
+  SetLength(Atts, 1);
+  Atts[0] := Default(TAttachment);
+  Atts[0].Source := asBlob;
+  Atts[0].Ref := R.Digest;
+  Atts[0].Detail := 'high';
+  Atts[0].Width := 1155;
+  Atts[0].Height := 600;
+
+  Rows := ConvoRoundTrip(Atts);
+  AssertEquals('one message back', 1, Length(Rows));
+  AssertEquals('the attachment SURVIVED the conversation store', 1,
+    Length(Rows[0].Attachments));
+  AssertEquals('still a reference', R.Digest, Rows[0].Attachments[0].Ref);
+  { The dimensions travel on the reference, so a placeholder can name them
+    later even when the blob is gone. }
+  AssertEquals('dimensions kept', 1155, Rows[0].Attachments[0].Width);
+  AssertEquals('height kept', 600, Rows[0].Attachments[0].Height);
+end;
+
+procedure TBlobStoreTest.TestReloadedAttachmentsHydrateToADataUri;
+var
+  Atts: TAttachmentArray;
+  Rows: TChatMessageArray;
+  R: TBlobRef;
+  E: TBlobError;
+  Url, Reason: string;
+  Res: TStoreImageResolver;
+begin
+  Url := '';
+  Reason := '';
+  { The whole point of the restart: a reloaded attachment must still resolve to
+    something the wire can carry. Base64 is created HERE, at send time - never
+    stored, because every turn re-bills the whole context. }
+  AssertTrue('put', FBlobs.Put(Png('hydrate'), 'image/png', '', '', 0, '', R, E));
+
+  SetLength(Atts, 1);
+  Atts[0] := Default(TAttachment);
+  Atts[0].Source := asBlob;
+  Atts[0].Ref := R.Digest;
+
+  Rows := ConvoRoundTrip(Atts);
+  AssertEquals('attachment back', 1, Length(Rows[0].Attachments));
+
+  Res := TStoreImageResolver.Create(FBlobs);
+  try
+    AssertTrue('the RELOADED reference hydrates: ' + Reason,
+      Res.Resolve(Rows[0].Attachments[0], Url, Reason));
+    AssertTrue('became a data uri', Pos('data:image/png;base64,', Url) = 1);
   finally
     Res.Free;
   end;

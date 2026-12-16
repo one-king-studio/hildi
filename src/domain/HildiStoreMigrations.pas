@@ -58,7 +58,7 @@ implementation
 function DefaultMigrations: TMigrationArray;
 begin
   Result := nil;
-  SetLength(Result, 2);
+  SetLength(Result, 3);
   Result[0].Version := 1;
   Result[0].Name := 'consolidated schema (squashed from v26)';
   Result[0].Statements := [
@@ -161,6 +161,34 @@ begin
       'created_at INTEGER NOT NULL, ' +
       'PRIMARY KEY (message_id, position))',
     'CREATE INDEX idx_attachments_message ON attachments (message_id, position)'
+  ];
+
+  { v3: the attachment carries its own metadata, as JSON.
+
+    The reference needs facts a human can identify the file by - the size above
+    all - because the case that matters most is an UNREADABLE blob: a
+    placeholder has to name the digest AND the dimensions, and the dimensions
+    cannot come from a blob that cannot be read. So they live on the reference.
+
+    WHY JSON AND NOT COLUMNS. `attachments` is a GENERIC file table: an entry
+    can be an image, audio, a PDF. width/height are image facts and would be
+    0/NULL for every other kind - a column per file type does not generalise,
+    which is the same reasoning `blobs.metadata` follows. So this is one JSON
+    column with the same shape convention:
+
+        images:  width 1155, height 600   (as JSON keys)
+        audio:   duration_ms 42000, channels 2
+
+    Absent keys mean unknown. A URL source has no facts until something fetches
+    it, and nothing does in v1.
+
+    CHECK (json_valid(metadata)) is real validation: the vendored SQLite is
+    3.53.4, where json_valid is built in. }
+  Result[2].Version := 3;
+  Result[2].Name := 'attachments carry their own metadata as JSON';
+  Result[2].Statements := [
+    'ALTER TABLE attachments ADD COLUMN metadata TEXT NOT NULL DEFAULT ''{}'' ' +
+      'CHECK (json_valid(metadata))'
   ];
 end;
 
