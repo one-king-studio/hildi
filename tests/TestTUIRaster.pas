@@ -265,15 +265,43 @@ var
   Rz: TRasterizer;
   Img: TFPMemoryImage;
   Full: Integer;
+  C: Cardinal;
+  I: Integer;
+const
+  { The PARTIAL block glyphs the surface draws: left fills then shades. The full
+    block ($2588) is the exception and is checked separately below: it DOES fill
+    the cell. An ARRAY, not a set literal - a set holds 0..255 and these code
+    points are > 255. }
+  Blocks: array[0..9] of Cardinal = (
+    $2589, $258A, $258B, $258C, $258D, $258E, $258F,
+    $2591, $2592, $2593);
 begin
-  S := MakeSurface(1, 1);
-  PutCell(S, 0, 0, #$2588, 255, 233);   { █ full block }
+  { all of them: a full block fills the cell, the partial ones light some but
+    not all, and the shade blocks are between. One char per test would not
+    notice a whole kind going blank. }
   Rz := TRasterizer.Create(9, 17);
   try
+    S := MakeSurface(1, 1);
+    for I := 0 to High(Blocks) do
+    begin
+      C := Blocks[I];
+      PutCell(S, 0, 0, UnicodeString(WideChar(C)), 255, 233);
+      Img := Rz.Render(S, DarkTheme);
+      try
+        Full := CountLit(Img, 0, 0, 9, 17);
+        AssertTrue('block U+' + IntToHex(C, 4) + ' lights pixels', Full > 0);
+        AssertTrue('block U+' + IntToHex(C, 4) + ' does not fill the cell',
+          Full < 9 * 17);
+      finally
+        Img.Free;
+      end;
+    end;
+    { The full block is the exception: it fills every pixel. }
+    PutCell(S, 0, 0, #$2588, 255, 233);
     Img := Rz.Render(S, DarkTheme);
     try
-      Full := CountLit(Img, 0, 0, 9, 17);
-      AssertEquals('a full block fills the cell', 9 * 17, Full);
+      AssertEquals('a full block fills the cell', 9 * 17,
+        CountLit(Img, 0, 0, 9, 17));
     finally
       Img.Free;
     end;
