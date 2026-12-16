@@ -6,7 +6,8 @@ unit TestAgentDialog;
 interface
 
 uses
-  SysUtils, fpcunit, testregistry, HildiStore, HildiAgentDialog;
+  SysUtils, fpcunit, testregistry, HildiStore, HildiAgentDialog,
+  TUITheme, TUIWidgetsForm, HildiAgentForm;
 
 type
   TAgentDialogTest = class(TTestCase)
@@ -20,6 +21,13 @@ type
     procedure TestAnAgentWithAMissingProviderIsShown;
     procedure TestAnAgentWithNoProviderIsFine;
     procedure TestTheActiveAgentIsMarked;
+    { THE ONE THAT WAS MISSING on the provider form, and the reason it could
+      die on open with a green gate: nothing constructed the dialog. }
+    procedure TestTheAgentFormCanBeConstructed;
+    { The pair rule the form owns: a model needs a provider, and neither is
+      fine - the agent then inherits the active selection. }
+    procedure TestAModelWithoutAProviderIsRefused;
+    procedure TestNeitherProviderNorModelIsFine;
   end;
 
 implementation
@@ -124,6 +132,74 @@ begin
   Items := ItemsOf(Rows);
   AssertFalse('first is not active', Items[0].Active);
   AssertTrue('second is', Items[1].Active);
+end;
+
+procedure TAgentDialogTest.TestTheAgentFormCanBeConstructed;
+var
+  Form: TAgentForm;
+  Providers: TStringArray;
+begin
+  { TFormField.Create registers the field with its form, and TForm.AddField
+    RAISES on a duplicate name. The provider form died on open from exactly
+    this, and no test noticed because no test ever constructed it. This is
+    the agent form's turn - constructing it IS the whole test. }
+  SetLength(Providers, 2);
+  Providers[0] := 'fireworks';
+  Providers[1] := 'openrouter';
+  Form := nil;
+  try
+    Form := TAgentForm.Create(DarkTheme, Providers, False);
+    AssertTrue('constructed without raising', Form <> nil);
+  finally
+    Form.Free;
+  end;
+end;
+
+procedure TAgentDialogTest.TestAModelWithoutAProviderIsRefused;
+var
+  Form: TForm;
+  Prov: TPickField;
+  Model: TAgentModelField;
+begin
+  { The pair rule: a model is only meaningful with a provider, so half a pair
+    is refused. Asserted on the FIELD's verdict, not on Result_ echoing a
+    value - an earlier version of this test did that and proved nothing. }
+  Form := TForm.Create(DarkTheme);
+  try
+    { The provider pick as the agent form builds it: an EMPTY first choice, so
+      "no provider" is selectable at all. }
+    Prov := TPickField.Create(Form, 'provider');
+    Prov.SetItems(['', 'fireworks', 'openrouter']);
+    Model := TAgentModelField.Create(Form, 'model');
+    Model.SetValue('kimi-k2-instruct');
+    AssertFalse('a model with no provider is refused', Model.Valid);
+    AssertEquals('and it says why', 'a model needs a provider', Model.ErrorText);
+
+    { With a provider chosen, the same model is fine. }
+    Prov.SetValue('fireworks');
+    AssertTrue('a model with a provider is accepted', Model.Valid);
+  finally
+    Form.Free;
+  end;
+end;
+
+procedure TAgentDialogTest.TestNeitherProviderNorModelIsFine;
+var
+  Form: TAgentForm;
+  R: TAgentRow;
+begin
+  { NEITHER given is the common case: the agent inherits the active selection. }
+  Form := TAgentForm.Create(DarkTheme, nil, True);
+  try
+    R := Default(TAgentRow);
+    R.Name := 'inheritor';
+    Form.LoadFrom(R);
+    AssertEquals('name loads', 'inheritor', Form.Result_.Name);
+    AssertEquals('no provider', '', Form.Result_.ProviderName);
+    AssertEquals('no model', '', Form.Result_.Model);
+  finally
+    Form.Free;
+  end;
 end;
 
 initialization
