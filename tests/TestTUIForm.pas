@@ -18,7 +18,7 @@ interface
 uses
   SysUtils, fpcunit, testregistry,
   TUIBase, TUIInput, TUISurface, TUITheme, TUIWidget,
-  TUIWidgetsForm;
+  TUIGrapheme, TUIWidgetsForm;
 
 type
   TFormTest = class(TTestCase)
@@ -106,6 +106,7 @@ type
     procedure TestActionsAreNotSubmitted;
     procedure TestDefaultActionTakesReturn;
     procedure TestShiftTabGoesBackwards;
+    procedure TestAnActionIsTheWidthOfItsCaption;
 
     { Focus }
     procedure TestFirstFieldIsFocusedAfterArrange;
@@ -1199,6 +1200,32 @@ begin
     E.Mouse.Y := A.Bounds.Y;
     F.HandleEvent(E);
     AssertTrue('clicking the CTA focuses it', A.Focused);
+  finally
+    F.Free;
+  end;
+end;
+
+procedure TFormTest.TestAnActionIsTheWidthOfItsCaption;
+var
+  F: TForm;
+  A: TFormAction;
+  T: TTextField;
+  R: TRect;
+begin
+  { The CTA used to be ARRANGED at the form's full width while Measure said
+    caption-sized, so RenderField's FillRect painted a highlight band across the
+    whole dialog with the label stranded at its left edge. A button is the size
+    of its caption. }
+  F := TForm.Create(FTheme);
+  try
+    T := TTextField.Create(F, 'name');
+    T.SetValue('x');
+    A := TFormAction.Create(F, 'save', 'save');
+    R := Rc(0, 0, 60, 20);
+    F.Arrange(R);
+    AssertEquals('the action is caption-sized, not form-wide',
+      StringWidth('[ save ]'), A.Bounds.W);
+    AssertTrue('and still starts at the form edge', A.Bounds.X = 0);
   finally
     F.Free;
   end;

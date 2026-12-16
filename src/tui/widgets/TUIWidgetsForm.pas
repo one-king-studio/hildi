@@ -270,6 +270,7 @@ type
     FDefault: Boolean;
   protected
     procedure RenderField(const S: ISurface; const ARow: TRect); override;
+    procedure Arrange(const ABounds: TRect); override;
   public
     constructor Create(AForm: TForm; const AName: string; const ACaption: string);
     function Measure(const AAvail: TSize): TSize; override;
@@ -1071,6 +1072,26 @@ begin
   if Result.W > AAvail.W then
     Result.W := AAvail.W;
   Result.H := 1;
+end;
+
+procedure TFormAction.Arrange(const ABounds: TRect);
+var
+  Avail: TSize;
+  B: TRect;
+begin
+  { MEASURE AND ARRANGE MUST AGREE. Measure reports a caption-sized button, but
+    the form lays every field out at full width - so without this the row was
+    arranged full-width and FillRect painted a band across the dialog while the
+    caption sat at its left edge. A button reads as a button because it is the
+    size of its label, not the width of the form. }
+  Avail := Default(TSize);
+  Avail.W := ABounds.W;
+  Avail.H := ABounds.H;
+  B := ABounds;
+  B.W := Measure(Avail).W;
+  if B.W > ABounds.W then
+    B.W := ABounds.W;
+  inherited Arrange(B);
 end;
 
 procedure TFormAction.RenderField(const S: ISurface; const ARow: TRect);
