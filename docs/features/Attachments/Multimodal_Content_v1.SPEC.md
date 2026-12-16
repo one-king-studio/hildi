@@ -432,8 +432,11 @@ and says so is strictly better than a turn that fails.
 
 - [ ] The `src/llm/` boundary holds: no store unit in its `uses`.
 - [ ] A reviewer can see the common case (no attachments) is unchanged.
-- [ ] The first consumer (the snapshot exporter) works end to end, which is the
-      only proof that matters.
+- [x] The first consumer works end to end, which is the only proof that
+      matters. It is `attach_image` (Phase 5), not the snapshot exporter: the
+      exporter was dropped on 2026-12-16 because a TUI has no pixel layer and
+      rendering a widget to an image would mean bundling a font atlas. Verified
+      against a real PNG in a live session.
 
 ## Amendment 1: attachments, not message parts
 

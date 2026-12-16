@@ -294,12 +294,33 @@ store** — the resolver is the seam and nothing else.
 - [x] **6.2** Test the placeholder both places.
 - [x] **6.3** `mm_file://` is refused with a clear error, not ignored.
 
-## Phase 7 — the first consumer (card #37)
+## Phase 7 — the snapshot exporter: SCRAPPED
 
-- [ ] **7.1** `render_widget` / snapshot export: render a widget to PNG, `Put`
-      the blob, attach it — the loop the FEATURE exists for.
-- [ ] **7.2** Confirm it works **headlessly** (no TUI). The acceptance criterion
-      explicitly requires it.
+**Dropped by the operator, 2026-12-16.** There is no convenient way to render a
+widget to pixels in a TUI: `src/tui/core` has a cell surface (`TCell`,
+`TSurfaceMemory`) and no glyph or pixel layer at all, so a snapshot would mean
+bundling a font atlas. Not worth it for the first consumer, and not needed to
+prove attachments work - `attach_image` already did that with a real PNG.
+
+**The acceptance criterion it existed for still holds, by another route.** The
+FEATURE wanted proof that attaching an image needs no TUI. That is now satisfied
+by `attach_image` (Phase 5): the headless runtime calls it, and there is no TUI
+in the path.
+
+### What replaces it: an ambient marker, not for tool attachments
+
+The operator asked for "an ambient marker of some sort - but probably not for
+images read via a tool call."
+
+Read that as: a message that carries an attachment is invisible in the
+transcript once it is sent, because `Content` stays plain text (deliberately -
+see Amendment 1). For an image the model fetched through `attach_image` the
+acknowledgement already says what happened, and the tool result sits right
+there in the transcript. But an attachment that arrived some other way - an
+ambient task result, a future operator API - would leave no trace.
+
+So the marker belongs on the **ambient** path, not the tool path. Not built;
+recorded here so the next piece starts from the reasoning.
 
 ---
 

@@ -138,8 +138,11 @@ lets that eventually become real content instead of a note.
 
 ### Business / Time
 
-- The snapshot exporter (card #37) is the intended first consumer and is
-  blocked on this; sequence accordingly but do not couple the two specs.
+- ~~The snapshot exporter (card #37) is the intended first consumer.~~
+  **Dropped as a consumer (2026-12-16):** a TUI has no pixel layer, so rendering
+  a widget to an image would mean bundling a font atlas. `attach_image` is the
+  first consumer now, and it is headless - which is what the "no TUI required"
+  criterion was really asking for.
 
 ## Dependencies
 
@@ -185,9 +188,10 @@ lets that eventually become real content instead of a note.
   unrenderable image is a *visible* placeholder with a reason string, asserted
   by test.
 - **The feature is built and nothing uses it.** Also the recorded failure mode
-  of this repo. Mitigation: the snapshot exporter is the named first consumer,
-  and the acceptance criterion "no TUI required" exists so the consumer can be a
-  headless tool on day one.
+  of this repo. Mitigation: the acceptance criterion "no TUI required" exists so
+  the consumer can be a headless tool on day one - and `attach_image` is that
+  tool. It is called by the runtime with no TUI in the path, and it was
+  exercised end to end against a real PNG.
 
 ## Out of Scope
 
