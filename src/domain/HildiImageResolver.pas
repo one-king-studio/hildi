@@ -73,6 +73,7 @@ var
   Data: string;
   Ref: TBlobRef;
   Err: TBlobError;
+  Why: string;
 begin
   AUrl := '';
   AReason := '';
@@ -85,6 +86,16 @@ begin
         if AAttachment.Ref = '' then
         begin
           AReason := 'empty url';
+          Exit(False);
+        end;
+        { `mm_file://` is a Fireworks-side file scheme. We cannot resolve it and
+          the provider would read a path on ITS host - so it is refused with a
+          reason rather than passed through as if it might work. Silently
+          forwarding it would be a broken image at best and a remote path read
+          at worst. }
+        if LowerCase(Copy(AAttachment.Ref, 1, 10)) = 'mm_file://' then
+        begin
+          AReason := 'mm_file:// is not supported; attach the file by path';
           Exit(False);
         end;
         AUrl := AAttachment.Ref;
@@ -106,18 +117,24 @@ begin
 
         if not FBlobs.Get(AAttachment.Ref, Data, Ref, Err) then
         begin
-          { Name the digest: "why is there no image?" is the only question an
-            operator will ask, and the digest is what identifies the failure. }
+          { Name the digest AND the dimensions. "Why is there no image?" is the
+            only question an operator will ask, and knowing it was a 1920x1080
+            screenshot is often what tells them which file is missing. The
+            dimensions come from the attachment, because the blob is unreadable -
+            that is the whole point of carrying them on the reference. }
+          Why := '';
+          if (AAttachment.Width > 0) and (AAttachment.Height > 0) then
+            Why := Format(' %dx%d', [AAttachment.Width, AAttachment.Height]);
           case Err of
             beNotFound:
               AReason := 'blob not found (sha256:' + Copy(AAttachment.Ref, 1, 12)
-                + ')';
+                + Why + ')';
             beTooLarge:
-              AReason := 'blob exceeds the size cap';
+              AReason := 'blob exceeds the size cap' + Why;
             beUnsupportedType:
-              AReason := 'unsupported image type';
+              AReason := 'unsupported image type' + Why;
           else
-            AReason := 'blob could not be read';
+            AReason := 'blob could not be read' + Why;
           end;
           Exit(False);
         end;

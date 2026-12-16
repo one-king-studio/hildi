@@ -67,6 +67,11 @@ type
     procedure TestAttachImageMissingFileIsAReadableError;
     procedure TestAttachImageRejectsGarbage;
     procedure TestAttachImageWithoutAStoreIsUnavailable;
+    { Phase 6: never silently dropped. A placeholder names the digest AND the
+      dimensions, and mm_file:// is refused rather than forwarded. }
+    procedure TestPlaceholderNamesDigestAndDimensions;
+    procedure TestMmFileUrlIsRefused;
+    procedure TestAnHttpsUrlIsStillPassedThrough;
   end;
 
 implementation
@@ -714,6 +719,77 @@ begin
   AssertFalse('unavailable', BuiltinTools.AttachImage('{"path":"x.png"}',
     Res, Err));
   AssertTrue('explains why', Pos('not available', Err) > 0);
+end;
+
+{ --- Phase 6: never silently dropped ------------------------------------- }
+
+procedure TBlobStoreTest.TestPlaceholderNamesDigestAndDimensions;
+var
+  Url, Reason: string;
+  A: TAttachment;
+  Res: TStoreImageResolver;
+  Ref: TBlobRef;
+  Data: string;
+begin
+  { "Why is there no image?" is the only question an operator asks. Knowing the
+    digest identifies the blob; knowing it was 800x600 tells them WHICH file. }
+  A := Default(TAttachment);
+  A.Source := asBlob;
+  A.Ref := 'deadbeefcafe';
+  A.Width := 800;
+  A.Height := 600;
+
+  Res := TStoreImageResolver.Create(FBlobs);
+  try
+    AssertFalse('fails', Res.Resolve(A, Url, Reason));
+    AssertTrue('names the digest', Pos('deadbeef', Reason) > 0);
+    AssertTrue('names the dimensions', Pos('800x600', Reason) > 0);
+    AssertEquals('no url on failure', '', Url);
+  finally
+    Res.Free;
+  end;
+end;
+
+procedure TBlobStoreTest.TestMmFileUrlIsRefused;
+var
+  Url, Reason: string;
+  A: TAttachment;
+  Res: TStoreImageResolver;
+begin
+  { mm_file:// is a provider-side file scheme: we cannot resolve it, and the
+    provider would read a path on ITS host. Refused with a reason, never
+    forwarded as if it might work. }
+  A := Default(TAttachment);
+  A.Source := asUrl;
+  A.Ref := 'mm_file:///etc/passwd';
+  Res := TStoreImageResolver.Create(FBlobs);
+  try
+    AssertFalse('refused', Res.Resolve(A, Url, Reason));
+    AssertTrue('says why', Pos('mm_file://', Reason) > 0);
+    AssertEquals('not forwarded', '', Url);
+  finally
+    Res.Free;
+  end;
+end;
+
+procedure TBlobStoreTest.TestAnHttpsUrlIsStillPassedThrough;
+var
+  Url, Reason: string;
+  A: TAttachment;
+  Res: TStoreImageResolver;
+begin
+  { The refusal must not be over-broad: an https URL is the documented
+    pass-through case. }
+  A := Default(TAttachment);
+  A.Source := asUrl;
+  A.Ref := 'https://example.test/ok.png';
+  Res := TStoreImageResolver.Create(FBlobs);
+  try
+    AssertTrue('resolved', Res.Resolve(A, Url, Reason));
+    AssertEquals('verbatim', 'https://example.test/ok.png', Url);
+  finally
+    Res.Free;
+  end;
 end;
 
 initialization

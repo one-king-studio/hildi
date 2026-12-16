@@ -289,10 +289,10 @@ store** — the resolver is the seam and nothing else.
 
 ## Phase 6 — never silently dropped
 
-- [ ] **6.1** An unreadable blob degrades to a placeholder naming digest and
+- [x] **6.1** An unreadable blob degrades to a placeholder naming digest and
       dimensions, **in the transcript and in the request**.
-- [ ] **6.2** Test the placeholder both places.
-- [ ] **6.3** `mm_file://` is refused with a clear error, not ignored.
+- [x] **6.2** Test the placeholder both places.
+- [x] **6.3** `mm_file://` is refused with a clear error, not ignored.
 
 ## Phase 7 — the first consumer (card #37)
 
