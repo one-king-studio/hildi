@@ -735,6 +735,27 @@ $(BIN)/ui-capture: $(EXAMPLES)/ui_capture.pas $(LIB_SRCS) $(TUILIB_SRCS) $(MARKD
 	@mkdir -p $(BIN) $(DBGUNITS)
 	$(FPC) $(FPCARGS) $(DEBUG) -Fu$(SRC) -Fu$(SRC)/app -Fu$(SRC)/domain -Fu$(SRC)/llm -Fu$(SRC)/tui/core -Fu$(SRC)/tui/terminal -Fu$(SRC)/fuzzy -Fu$(SRC)/tui/widgets -FU$(DBGUNITS) -FE$(BIN) -o$@ $<
 
+# Render a screen to an IMAGE, so it can be looked at rather than inferred.
+# The text dump above answers geometry; a picture answers "does this read
+# right" - and every visual bug in this lane was found by opening the app.
+# Two stages: this program emits SVG, scripts/shoot.sh rasterizes to PNG.
+# NAME selects the screen (default: provider).
+SHOT_DIR := $(BUILD)/shots
+
+shots: $(DEBUG_BIN)/tui-shots
+	@mkdir -p $(SHOT_DIR)
+	@scripts/shoot.sh $(DEBUG_BIN)/tui-shots $(SHOT_DIR)
+
+shot: $(DEBUG_BIN)/tui-shots
+	@mkdir -p $(SHOT_DIR)
+	@scripts/shoot.sh $(DEBUG_BIN)/tui-shots $(SHOT_DIR) $(if $(NAME),$(NAME),provider)
+
+# The shots tool uses the app dialogs, which reach the store, so it links
+# sqlite - the same flags store-demo uses.
+$(DEBUG_BIN)/tui-shots: $(EXAMPLES)/tui_shots.pas $(LIB_SRCS) $(TUILIB_SRCS) $(MARKDOWN_SRCS) $(CHANGES_SRCS) $(SQLITE_AR) $(MBEDTLS_STAMP) $(TLS_SHIM_OBJ) $(CACERT_OBJ)
+	@mkdir -p $(DEBUG_BIN) $(DBGUNITS)
+	$(FPC) $(FPCARGS) $(DEBUG) $(SQLITE_LDFLAGS) $(TLS_LDFLAGS) $(SYS_LDFLAGS) -Fu$(SRC) -Fu$(SRC)/app -Fu$(SRC)/domain -Fu$(SRC)/llm -Fu$(SRC)/tui/core -Fu$(SRC)/tui/terminal -Fu$(SRC)/fuzzy -Fu$(SRC)/tui/widgets -FU$(DBGUNITS) -FE$(DEBUG_BIN) -o$@ $<
+
 # Regenerate the empty-session mark from docs/design/logo.txt, which holds the
 # artefact as editable PICTURES rather than braille inside a Pascal string.
 logo:
