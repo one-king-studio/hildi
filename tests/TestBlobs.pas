@@ -10,7 +10,7 @@ uses
   Classes, SysUtils, fpcunit, testregistry,
   HildiStore, HildiBlobs, HildiSQLITE, HildiHash, HildiImageResolver,
   HildiSession, HildiSessionStore, LLMClient, HildiImages, Math,
-  FPImage, FPWritePNG,
+  FPImage, FPReadPNG, FPWritePNG,
   HildiAgent;
 
 type
@@ -22,6 +22,13 @@ type
     function TableExists(const AName: string): Boolean;
     function Png(const AMarker: string): string;
     function TinyPng: string;
+    { Two-colour checkerboard, and a many-colour gradient: the two sides of the
+      indexed-PNG branch. }
+    function FewColourPng(AW, AH: Integer): string;
+    function ManyColourPng(AW, AH: Integer): string;
+    { Decode PNG bytes for a pixel comparison. HildiImages.DecodeFrom is private,
+      so the test uses the reader directly. }
+    function DecodePng(const AData: string): TFPMemoryImage;
     function WriteTemp(const AName, AData: string): string;
     { Read a fixture's bytes, for a call that takes encoded images not a path. }
     function BytesOf(const APath: string): string;
@@ -66,6 +73,12 @@ type
     procedure TestAnAbsurdHeaderIsRefusedBeforeDecoding;
     procedure TestAnImageWithinEveryLimitIsStoredUntouched;
     procedure TestAnOversizedImageIsRescaled;
+    { The indexed (palette) PNG branch: lossless, smaller on few-colour images,
+      and never a regression on anything. }
+    procedure TestAFewColourImageIsStoredAsAnIndexedPng;
+    procedure TestAnIndexedRewriteIsPixelIdentical;
+    procedure TestAManyColourImageIsNotIndexed;
+    procedure TestATinyImageIsNotMadeBiggerByIndexing;
     procedure TestGarbageIsUnsupported;
     procedure TestWebpIsNotSniffed;
     { Phase 5: the image_attach tool. It acknowledges in text and QUEUES the
@@ -1052,6 +1065,181 @@ begin
   finally
     BuiltinTools.Blobs := nil;
   end;
+end;
+
+{ --- the indexed (palette) PNG branch -------------------------------------- }
+
+{ A WxH PNG with only a handful of colours: a checkerboard of two. }
+function TBlobStoreTest.DecodePng(const AData: string): TFPMemoryImage;
+var
+  FS: TMemoryStream;
+  R: TFPCustomImageReader;
+begin
+  Result := TFPMemoryImage.Create(0, 0);
+  FS := TMemoryStream.Create;
+  R := TFPReaderPNG.Create;
+  try
+    if Length(AData) > 0 then
+      FS.WriteBuffer(AData[1], Length(AData));
+    FS.Position := 0;
+    try
+      R.ImageRead(FS, Result);
+    except
+      on E: Exception do
+      begin
+        Result.Free;
+        Result := nil;
+      end;
+    end;
+  finally
+    R.Free;
+    FS.Free;
+  end;
+end;
+
+function TBlobStoreTest.FewColourPng(AW, AH: Integer): string;
+var
+  Img: TFPMemoryImage;
+  Wr: TFPCustomImageWriter;
+  FS: TMemoryStream;
+  X, Y: Integer;
+  C: TFPColor;
+begin
+  Img := TFPMemoryImage.Create(AW, AH);
+  FS := TMemoryStream.Create;
+  try
+    for Y := 0 to AH - 1 do
+      for X := 0 to AW - 1 do
+      begin
+        if (X div 4 + Y div 4) mod 2 = 0 then
+        begin C.Red := 65535; C.Green := 0; C.Blue := 0; end
+        else
+        begin C.Red := 0; C.Green := 0; C.Blue := 65535; end;
+        C.Alpha := 65535;
+        Img.Colors[X, Y] := C;
+      end;
+    Wr := TFPWriterPNG.Create;
+    try Wr.ImageWrite(FS, Img); finally Wr.Free; end;
+    SetLength(Result, FS.Size);
+    Move(FS.Memory^, Result[1], FS.Size);
+  finally
+    FS.Free; Img.Free;
+  end;
+end;
+
+{ A WxH PNG with more than 256 distinct colours (a smooth gradient). }
+function TBlobStoreTest.ManyColourPng(AW, AH: Integer): string;
+var
+  Img: TFPMemoryImage;
+  Wr: TFPCustomImageWriter;
+  FS: TMemoryStream;
+  X, Y: Integer;
+  C: TFPColor;
+begin
+  Img := TFPMemoryImage.Create(AW, AH);
+  FS := TMemoryStream.Create;
+  try
+    for Y := 0 to AH - 1 do
+      for X := 0 to AW - 1 do
+      begin
+        C.Red := Min(255, X * 3) * 257;
+        C.Green := Min(255, Y * 3) * 257;
+        C.Blue := Min(255, (X + Y)) * 257;
+        C.Alpha := 65535;
+        Img.Colors[X, Y] := C;
+      end;
+    Wr := TFPWriterPNG.Create;
+    try Wr.ImageWrite(FS, Img); finally Wr.Free; end;
+    SetLength(Result, FS.Size);
+    Move(FS.Memory^, Result[1], FS.Size);
+  finally
+    FS.Free; Img.Free;
+  end;
+end;
+
+procedure TBlobStoreTest.TestAFewColourImageIsStoredAsAnIndexedPng;
+var
+  Src, Out_: string;
+  Info: TImageInfo;
+  Ch: Boolean;
+  Err: TImageError;
+  L: TImageLimits;
+begin
+  { A few-colour image within every limit: the untouched bytes are stored - the
+    indexed PNG is smaller and lossless, so it wins. }
+  Src := FewColourPng(120, 120);
+  L := DefaultImageLimits;
+  AssertTrue('ok', Optimize(Src, L, Out_, Info, Ch, Err));
+  AssertTrue('the bytes CHANGED (a smaller indexed PNG replaced them)', Ch);
+  AssertTrue('and it is smaller', Length(Out_) < Length(Src));
+  AssertEquals('still a PNG', 'image/png', SniffMime(Out_));
+end;
+
+procedure TBlobStoreTest.TestAnIndexedRewriteIsPixelIdentical;
+var
+  Src, Out_: string;
+  Info: TImageInfo;
+  Ch: Boolean;
+  Err: TImageError;
+  L: TImageLimits;
+  A, B: TFPMemoryImage;
+  X, Y, Diff: Integer;
+begin
+  { LOSSLESS: the point of the branch is that it trades no quality at all. }
+  Src := FewColourPng(60, 60);
+  L := DefaultImageLimits;
+  AssertTrue('ok', Optimize(Src, L, Out_, Info, Ch, Err));
+  AssertTrue('changed', Ch);
+
+  A := DecodePng(Src);
+  B := DecodePng(Out_);
+  try
+    AssertTrue('decoded both', (A <> nil) and (B <> nil));
+    AssertEquals('same width', A.Width, B.Width);
+    AssertEquals('same height', A.Height, B.Height);
+    Diff := 0;
+    for Y := 0 to A.Height - 1 do
+      for X := 0 to A.Width - 1 do
+        if (A.Colors[X, Y].Red <> B.Colors[X, Y].Red) or
+           (A.Colors[X, Y].Green <> B.Colors[X, Y].Green) or
+           (A.Colors[X, Y].Blue <> B.Colors[X, Y].Blue) then
+          Inc(Diff);
+    AssertEquals('every pixel identical', 0, Diff);
+  finally
+    A.Free; B.Free;
+  end;
+end;
+
+procedure TBlobStoreTest.TestAManyColourImageIsNotIndexed;
+var
+  Src, Out_: string;
+  Info: TImageInfo;
+  Ch: Boolean;
+  Err: TImageError;
+  L: TImageLimits;
+begin
+  { More than 256 colours cannot be indexed. It must NOT fail - the input is
+    stored as it was, exactly as before this branch existed. }
+  Src := ManyColourPng(120, 120);
+  L := DefaultImageLimits;
+  AssertTrue('ok, not refused', Optimize(Src, L, Out_, Info, Ch, Err));
+  AssertFalse('unchanged: the indexed attempt gave up', Ch);
+  AssertEquals('the input bytes are stored as-is', Src, Out_);
+end;
+
+procedure TBlobStoreTest.TestATinyImageIsNotMadeBiggerByIndexing;
+var
+  Info: TImageInfo;
+  Out_: string;
+  Ch: Boolean;
+  Err: TImageError;
+  L: TImageLimits;
+begin
+  { A 1x1 image is 103 bytes indexed against 89 truecolour. "Smaller" is not
+    automatic, so the branch keeps the ORIGINAL and reports no change. }
+  L := DefaultImageLimits;
+  AssertTrue('ok', Optimize(TinyPng, L, Out_, Info, Ch, Err));
+  AssertFalse('not changed: indexing would have made it BIGGER', Ch);
 end;
 
 initialization

@@ -433,6 +433,77 @@ begin
   end;
 end;
 
+{ Try to re-encode AImg as an INDEXED (palette) PNG and keep it only if it is
+  SMALLER than the truecolour bytes it was encoded to.
+
+  This is LOSSLESS - every pixel keeps its exact colour - so it is not a quality
+  trade and needs no perceptual metric. It wins on images with few distinct
+  colours: a screenshot or an icon, where colour type 3 and a palette beat
+  truecolour by a wide margin (the Hildi wordmark: 38,968 -> 21,852 bytes, 46
+  colours, zero pixels changed).
+
+  Returns False when it does not apply or would not help: a non-PNG mime, more
+  than 256 distinct colours (the writer refuses those), a writer that raises, or
+  an output no smaller than the truecolour encoding. A 1x1 image is 103 bytes
+  indexed against 89 truecolour - smaller is not automatic.
+
+  Attribution: the idea of searching for the smallest palette encoding is
+  slimdeer's (MIT, github.com/heydeer/slimdeer). This is its lossless case. }
+function TryIndexedPng(const AMime: string; AImg: TFPMemoryImage;
+  const ATrueColour: string; out AIndexed: string): Boolean;
+var
+  W: TFPWriterPNG;
+  FS: TMemoryStream;
+  Count: Integer;
+begin
+  Result := False;
+  AIndexed := '';
+  if AMime <> 'image/png' then
+    Exit;
+
+  { UsePalette creates the palette and converts the storage to indices; Build
+    then collects the distinct colours. A failure here leaves the image in an
+    unknown state, which is why every caller frees it right after. }
+  try
+    AImg.UsePalette := True;
+    AImg.Palette.Build(AImg);
+    Count := AImg.Palette.Count;
+  except
+    Exit;
+  end;
+
+  { More than 256 colours cannot be indexed - the writer raises. }
+  if Count > 256 then
+    Exit;
+
+  W := TFPWriterPNG.Create;
+  FS := TMemoryStream.Create;
+  try
+    try
+      W.Indexed := True;
+      W.UseAlpha := True;          { keep transparency, as tRNS }
+      W.ImageWrite(FS, AImg);
+    except
+      Exit;
+    end;
+    if FS.Size <= 0 then
+      Exit;
+    SetLength(AIndexed, FS.Size);
+    Move(FS.Memory^, AIndexed[1], FS.Size);
+  finally
+    FS.Free;
+    W.Free;
+  end;
+
+  { Only a win when it is actually smaller. }
+  if Length(AIndexed) >= Length(ATrueColour) then
+  begin
+    AIndexed := '';
+    Exit;
+  end;
+  Result := True;
+end;
+
 function Optimize(const AData: string; const ALimits: TImageLimits;
   out AOut: string; out AInfo: TImageInfo; out AChanged: Boolean;
   out AError: TImageError): Boolean;
@@ -440,7 +511,7 @@ var
   Mime: string;
   W, H, NewW, NewH: Integer;
   Src, Dst: TFPMemoryImage;
-  Encoded: string;
+  Encoded, Indexed: string;
   LongSide: Integer;
 begin
   AOut := '';
@@ -477,13 +548,32 @@ begin
   AInfo.Height := H;
   AInfo.Bytes := Length(AData);
 
-  { 3. Already within every limit? Store the input UNTOUCHED. Re-encoding an
-    image that fits would lose quality and change the digest for no gain. }
+  { 3. Already within every limit? Store the input UNTOUCHED - unless an
+    INDEXED (palette) PNG of it is strictly smaller. That re-encode is LOSSLESS
+    (every pixel keeps its exact colour), so unlike a rescale it costs no
+    quality; it wins big on few-colour images - a screenshot or an icon - and
+    the Hildi wordmark goes 38,968 -> 21,852 bytes with zero pixels changed.
+
+    A decode failure here falls back to the untouched bytes: refusing an image
+    we would previously have stored is a regression, not a fix. }
   LongSide := Max(W, H);
   if (LongSide <= ALimits.MaxLongSide) and
      (Length(AData) <= ALimits.TargetBytes) then
   begin
     AOut := AData;
+    if DecodeFrom(AData, Mime, Src) then
+    begin
+      try
+        if TryIndexedPng(Mime, Src, AData, Indexed) then
+        begin
+          AOut := Indexed;
+          AChanged := True;
+          AInfo.Bytes := Length(AOut);
+        end;
+      finally
+        Src.Free;
+      end;
+    end;
     Exit(True);
   end;
 
@@ -516,6 +606,9 @@ begin
           AError := ieEncodeFailed;
           Exit(False);
         end;
+        { The downscaled image may also be few-colour now. }
+        if TryIndexedPng(Mime, Dst, Encoded, Indexed) then
+          Encoded := Indexed;
       finally
         Dst.Free;
       end;
@@ -529,6 +622,8 @@ begin
         AError := ieEncodeFailed;
         Exit(False);
       end;
+      if TryIndexedPng(Mime, Src, Encoded, Indexed) then
+        Encoded := Indexed;
     end;
   finally
     Src.Free;
