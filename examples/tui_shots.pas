@@ -39,8 +39,9 @@ uses
   {$ifdef unix}cthreads, cwstring,{$endif}
   SysUtils, Classes, FPImage,
   TUIBase, TUIInput, TUISurface, TUITheme, TUIWidget,
-  TUIWidgetsModal, TUIWidgetsForm,
+  TUIWidgetsModal, TUIWidgetsForm, TUIWidgetsProgress,
   HildiChat, HildiChatPanel,
+  HildiHarnessStats,
   HildiStore,
   HildiAgentForm, HildiProviderForm,
   TUIRaster;
@@ -176,6 +177,96 @@ begin
   end;
 end;
 
+{ THE BLOCK GLYPHS, in one screen: every block the renderer draws, then the
+  two widgets that actually use them, so the shapes can be judged against
+  something real rather than in a grid.
+
+  Why this screen exists: the surface leans on these glyphs - the context bar
+  builds [▓░░░░░░░░░] out of the shades and TProgress draws its eighths - and
+  they were the last thing a renderer could get silently wrong (a full cell
+  where a half was asked for). }
+procedure PaintBlocks(const S: ISurface; ATheme: TTheme; AW, AH: Integer);
+const
+  { All 20 block glyphs, in code-point order. }
+  Glyphs: array[0..19] of Cardinal = (
+    $2580, $2581, $2582, $2583, $2584, $2585, $2586, $2587,
+    $2588, $2589, $258A, $258B, $258C, $258D, $258E, $258F,
+    $2590, $2591, $2592, $2593);
+var
+  X, Y, I: Integer;
+  C: TCell;
+  P: TProgress;
+  R: TRect;
+
+
+  procedure Say(const AX, AY: Integer; const AText: string);
+  begin
+    PutText(S, AX, AY, UnicodeString(AText), ATheme.Muted);
+  end;
+
+  procedure Glyph(const AX, AY: Integer; ACode: Cardinal);
+  begin
+    C := Default(TCell);
+    C.Ch := UnicodeString(WideChar(ACode));
+    C.Attr := OnBg(ATheme.Text, ATheme.SunkenBg);
+    { A sunken well behind each, so the shape is read against the surface it
+      would really sit on. }
+    S.FillRect(RectOf(AX, AY, 3, 3), OnBg(ATheme.Text, ATheme.SunkenBg));
+    S.Put(AX + 1, AY + 1, C);
+  end;
+
+begin
+  Say(1, 0, 'block glyphs U+2580..U+2593  (each on the sunken well it sits on)');
+
+  { Five per row, each in a 3x3 well with one column of gap. }
+  for I := 0 to High(Glyphs) do
+  begin
+    X := 1 + (I mod 5) * 4;
+    Y := 2 + (I div 5) * 3;
+    Glyph(X, Y, Glyphs[I]);
+  end;
+
+  Y := 2 + 4 * 3 + 1;
+  Say(1, Y, 'the context bar, built by FormatContextUsage:');
+  Inc(Y);
+  PutText(S, 2, Y, UnicodeString(FormatContextUsage(0, 1000)), ATheme.Text);
+  PutText(S, 30, Y, UnicodeString(FormatContextUsage(120, 1000)), ATheme.Text);
+  PutText(S, 58, Y, UnicodeString(FormatContextUsage(500, 1000)), ATheme.Text);
+  PutText(S, 86, Y, UnicodeString(FormatContextUsage(1000, 1000)), ATheme.Text);
+  Inc(Y, 2);
+
+  Say(1, Y, 'TProgress - the eighth blocks, 0..100%:');
+  Inc(Y);
+  for I := 0 to 8 do
+  begin
+    P := TProgress.Create(20);
+    try
+      P.Value := I * 12;          { 0, 12, 24 ... 96 of 100 }
+      P.Attr := OnBg(ATheme.Accent, ATheme.Bg);
+      R := RectOf(2, Y + I, 20, 1);
+      P.Arrange(R);
+      P.Render(S);
+      PutText(S, 24, Y + I,
+        UnicodeString(Format('%3d%%', [I * 12])), ATheme.Muted);
+    finally
+      P.Free;
+    end;
+  end;
+
+  { An indeterminate spinner, which is a FullBlock bouncing. }
+  P := TProgress.Create(20);
+  try
+    P.Indeterminate := True;
+    P.Attr := OnBg(ATheme.Accent, ATheme.Bg);
+    P.Arrange(RectOf(2, Y + 9, 20, 1));
+    P.Advance(0);
+    P.Render(S);
+    PutText(S, 24, Y + 9, 'indeterminate', ATheme.Muted);
+  finally
+    P.Free;
+  end;
+end;
+
 { The chat panel alone - the shell the operator lives in. }
 procedure PaintChat(const S: ISurface; ATheme: TTheme; AW, AH: Integer);
 var
@@ -283,12 +374,15 @@ begin
       for X := 0 to AW - 1 do
       begin
         C := S.CellAt(X, Y);
-        { One line per cell: the machine-readable half of the shot. }
+        { One line per cell: the machine-readable half of the shot.
+          CONCATENATION + UTF8Encode, not Format('%s'): Format round-trips the
+          UnicodeString through AnsiString and writes '?' for every non-ASCII
+          glyph - the box drawing and the blocks this dump exists to describe. }
         if C.Ch = '' then
-          Cells.Add(Format('%d,%d,,', [X, Y]))
+          Cells.Add(IntToStr(X) + ',' + IntToStr(Y) + ',,')
         else
-          Cells.Add(Format('%d,%d,%s,U+%s',
-            [X, Y, string(C.Ch), IntToHex(Ord(C.Ch[1]), 4)]));
+          Cells.Add(IntToStr(X) + ',' + IntToStr(Y) + ',' +
+            UTF8Encode(C.Ch) + ',U+' + IntToHex(Ord(C.Ch[1]), 4));
 
         if (Run <> '') and (C.Attr.Fg = RunAttr.Fg) and
            (C.Attr.Bg = RunAttr.Bg) and (C.Attr.Style = RunAttr.Style) then
@@ -360,6 +454,8 @@ begin
     Result := @PaintChat
   else if AName = 'app+agent' then
     Result := @PaintChatWithAgent
+  else if AName = 'blocks' then
+    Result := @PaintBlocks
   else
     Result := nil;
 end;
@@ -367,7 +463,7 @@ end;
 procedure Usage;
 begin
   writeln('usage: tui-shots <screen> <out.svg> [WxH]');
-  writeln('screens: provider agent app app+agent');
+  writeln('screens: provider agent app app+agent blocks');
   writeln('  WxH   drawing area in cells (default ', DefaultW, 'x', DefaultH, ')');
 end;
 
