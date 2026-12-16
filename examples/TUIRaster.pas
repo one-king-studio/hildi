@@ -252,37 +252,93 @@ end;
 
 procedure TRasterizer.DrawBlock(AX, AY: Integer; ACode: Cardinal;
   AR, AG, AB: Byte);
+const
+  { The 4x4 BAYER matrix - an ordered dither. Each entry is a threshold 0..15;
+    a pixel is lit when its threshold is below the target coverage, which is
+    what makes 25/50/75% come out as an even stipple rather than as diagonal
+    stripes. }
+  Bayer4: array[0..3, 0..3] of Byte = (
+    ( 0,  8,  2, 10),
+    (12,  4, 14,  6),
+    ( 3, 11,  1,  9),
+    (15,  7, 13,  5));
 var
-  W, H, I, J: Integer;
-  Density: Integer;
+  W, H, I, J, N, Threshold, Density: Integer;
+
+  { The block range is a rectangle cut out of the cell: `▁` is the bottom
+    eighth, `▄` the bottom half, `▀` the top half, `▐` the right half. One
+    helper per edge, all integer maths so the split lands on the same pixel
+    every run. }
+  procedure UpperEighths(AEighths: Integer);
+  begin
+    N := (H * AEighths) div 8;
+    if N < 1 then N := 1;
+    FillRectPx(AX, AY, W, N, AR, AG, AB);
+  end;
+
+  procedure LowerEighths(AEighths: Integer);
+  begin
+    N := (H * AEighths) div 8;
+    if N < 1 then N := 1;
+    FillRectPx(AX, AY + H - N, W, N, AR, AG, AB);
+  end;
+
+  procedure LeftEighths(AEighths: Integer);
+  begin
+    N := (W * AEighths) div 8;
+    if N < 1 then N := 1;
+    FillRectPx(AX, AY, N, H, AR, AG, AB);
+  end;
+
+  procedure RightEighths(AEighths: Integer);
+  begin
+    N := (W * AEighths) div 8;
+    if N < 1 then N := 1;
+    FillRectPx(AX + W - N, AY, N, H, AR, AG, AB);
+  end;
+
 begin
   W := FCellW;
   H := FCellH;
   case ACode of
-    $2588: FillRectPx(AX, AY, W, H, AR, AG, AB);                  { █ }
-    $2589: FillRectPx(AX, AY, (W * 7) div 8, H, AR, AG, AB);      { ▉ }
-    $258A: FillRectPx(AX, AY, (W * 6) div 8, H, AR, AG, AB);      { ▊ }
-    $258B: FillRectPx(AX, AY, (W * 5) div 8, H, AR, AG, AB);      { ▋ }
-    $258C: FillRectPx(AX, AY, W div 2, H, AR, AG, AB);            { ▌ }
-    $258D: FillRectPx(AX, AY, (W * 3) div 8, H, AR, AG, AB);      { ▍ }
-    $258E: FillRectPx(AX, AY, (W * 2) div 8, H, AR, AG, AB);      { ▎ }
-    $258F: FillRectPx(AX, AY, W div 8, H, AR, AG, AB);            { ▏ }
-    $2591, $2592, $2593:                                          { ░ ▒ ▓ }
+    $2580: UpperEighths(4);                                   { ▀ upper half }
+    $2581: LowerEighths(1);                                   { ▁ }
+    $2582: LowerEighths(2);                                   { ▂ }
+    $2583: LowerEighths(3);                                   { ▃ }
+    $2584: LowerEighths(4);                                   { ▄ lower half }
+    $2585: LowerEighths(5);                                   { ▅ }
+    $2586: LowerEighths(6);                                   { ▆ }
+    $2587: LowerEighths(7);                                   { ▇ }
+    $2588: FillRectPx(AX, AY, W, H, AR, AG, AB);              { █ full block }
+    $2589: LeftEighths(7);                                    { ▉ }
+    $258A: LeftEighths(6);                                    { ▊ }
+    $258B: LeftEighths(5);                                    { ▋ }
+    $258C: LeftEighths(4);                                    { ▌ left half }
+    $258D: LeftEighths(3);                                    { ▍ }
+    $258E: LeftEighths(2);                                    { ▎ }
+    $258F: LeftEighths(1);                                    { ▏ }
+    $2590: RightEighths(4);                                   { ▐ right half }
+    $2594: UpperEighths(1);                                   { ▔ }
+    $2595: RightEighths(1);                                   { ▕ }
+    $2591, $2592, $2593:                                      { ░ ▒ ▓ }
       begin
-        { Dither by an integer pattern - 25%, 50%, 75% coverage. }
+        { The three shades: 25%, 50%, 75% coverage, Bayer-dithered. }
         if ACode = $2591 then
           Density := 25
         else if ACode = $2592 then
           Density := 50
         else
           Density := 75;
+        Threshold := (Density * 16) div 100;
         for J := 0 to H - 1 do
           for I := 0 to W - 1 do
-            if ((I * 4 + J * 4) mod 16) < (Density * 16) div 100 then
+            if Bayer4[J mod 4, I mod 4] < Threshold then
               FillRectPx(AX + I, AY + J, 1, 1, AR, AG, AB);
       end;
   else
-    FillRectPx(AX, AY, W, H, AR, AG, AB);
+    { An unhandled block must not pretend to be a FULL block - that is a solid
+      rectangle where the operator asked for something else. }
+    DrawPlaceholder(AX, AY, AR, AG, AB);
   end;
 end;
 

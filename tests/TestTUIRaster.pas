@@ -284,39 +284,62 @@ var
   S: TSurfaceMemory;
   Rz: TRasterizer;
   Img: TFPMemoryImage;
-  Full: Integer;
+  Full, Lit: Integer;
   C: Cardinal;
   I: Integer;
 const
-  { The PARTIAL block glyphs the surface draws: left fills then shades. The full
-    block ($2588) is the exception and is checked separately below: it DOES fill
-    the cell. An ARRAY, not a set literal - a set holds 0..255 and these code
-    points are > 255. }
-  Blocks: array[0..9] of Cardinal = (
+  { The PARTIAL block glyphs: left fills, then the shades. The full block
+    ($2588) is the exception checked separately - it DOES fill the cell.
+    An ARRAY, not a set literal - a set holds 0..255, these are above. }
+  Partial: array[0..9] of Cardinal = (
     $2589, $258A, $258B, $258C, $258D, $258E, $258F,
     $2591, $2592, $2593);
+  { The half and eighth blocks added later: the surface does not use them
+    today, but a renderer that paints a full cell where a HALF was asked for
+    is silently wrong, so they are covered too. }
+  Halves: array[0..11] of Cardinal = (
+    $2580, $2581, $2582, $2583, $2584, $2585,
+    $2586, $2587, $2590, $2594, $2595, $2588);
 begin
-  { all of them: a full block fills the cell, the partial ones light some but
-    not all, and the shade blocks are between. One char per test would not
-    notice a whole kind going blank. }
   Rz := TRasterizer.Create(9, 17);
   try
     S := MakeSurface(1, 1);
-    for I := 0 to High(Blocks) do
+
+    { Every partial block lights some pixels and not all of them. }
+    for I := 0 to High(Partial) do
     begin
-      C := Blocks[I];
+      C := Partial[I];
       PutCell(S, 0, 0, UnicodeString(WideChar(C)), 255, 233);
       Img := Rz.Render(S, DarkTheme);
       try
-        Full := CountLit(Img, 0, 0, 9, 17);
-        AssertTrue('block U+' + IntToHex(C, 4) + ' lights pixels', Full > 0);
+        Lit := CountLit(Img, 0, 0, 9, 17);
+        AssertTrue('block U+' + IntToHex(C, 4) + ' lights pixels', Lit > 0);
         AssertTrue('block U+' + IntToHex(C, 4) + ' does not fill the cell',
-          Full < 9 * 17);
+          Lit < 9 * 17);
       finally
         Img.Free;
       end;
     end;
-    { The full block is the exception: it fills every pixel. }
+
+    { The halves and eighths: none fills the cell, and none is empty. }
+    for I := 0 to High(Halves) do
+    begin
+      C := Halves[I];
+      if C = $2588 then
+        Continue;
+      PutCell(S, 0, 0, UnicodeString(WideChar(C)), 255, 233);
+      Img := Rz.Render(S, DarkTheme);
+      try
+        Lit := CountLit(Img, 0, 0, 9, 17);
+        AssertTrue('half/eighth U+' + IntToHex(C, 4) + ' lights pixels', Lit > 0);
+        AssertTrue('half/eighth U+' + IntToHex(C, 4) + ' does not fill',
+          Lit < 9 * 17);
+      finally
+        Img.Free;
+      end;
+    end;
+
+    { The full block fills every pixel. }
     PutCell(S, 0, 0, #$2588, 255, 233);
     Img := Rz.Render(S, DarkTheme);
     try
@@ -325,6 +348,38 @@ begin
     finally
       Img.Free;
     end;
+
+    { THE SHADES ARE IN ORDER: light < medium < dark, and each near its
+      quarter. A 9x17 cell cannot tile a 4x4 Bayer matrix evenly, so this
+      asserts the ORDER and rough band, not an exact count. }
+    PutCell(S, 0, 0, #$2591, 255, 233);   { ░ }
+    Img := Rz.Render(S, DarkTheme);
+    try
+      Full := CountLit(Img, 0, 0, 9, 17);
+    finally
+      Img.Free;
+    end;
+    PutCell(S, 0, 0, #$2592, 255, 233);   { ▒ }
+    Img := Rz.Render(S, DarkTheme);
+    try
+      Lit := CountLit(Img, 0, 0, 9, 17);
+    finally
+      Img.Free;
+    end;
+    AssertTrue('medium is denser than light', Lit > Full);
+    { The quarter band: within 8% of 25. }
+    AssertTrue('light is near a quarter: ' + IntToStr(Full) + ' of ' + IntToStr(9 * 17),
+      (Full * 100 >= 9 * 17 * 17) and (Full * 100 <= 9 * 17 * 33));
+    PutCell(S, 0, 0, #$2593, 255, 233);   { ▓ }
+    Img := Rz.Render(S, DarkTheme);
+    try
+      Full := CountLit(Img, 0, 0, 9, 17);
+    finally
+      Img.Free;
+    end;
+    AssertTrue('dark is denser than medium', Full > Lit);
+    AssertTrue('dark is near three quarters',
+      (Full * 100 >= 9 * 17 * 67) and (Full * 100 <= 9 * 17 * 83));
   finally
     Rz.Free;
     S.Free;
