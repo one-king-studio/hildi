@@ -107,6 +107,11 @@ type
     procedure TestDefaultActionTakesReturn;
     procedure TestShiftTabGoesBackwards;
     procedure TestAnActionIsTheWidthOfItsCaption;
+    { Enter in a text field must reach the form's submit. TPromptLine consumes
+      Enter and calls its own Submit, which CLEARS the field, so a field that
+      does not tell the form swallows the key. }
+    procedure TestReturnInATextFieldSubmitsTheForm;
+    procedure TestReturnInATextFieldDoesNotEatTheValue;
 
     { Focus }
     procedure TestFirstFieldIsFocusedAfterArrange;
@@ -1226,6 +1231,48 @@ begin
     AssertEquals('the action is caption-sized, not form-wide',
       StringWidth('[ save ]'), A.Bounds.W);
     AssertTrue('and still starts at the form edge', A.Bounds.X = 0);
+  finally
+    F.Free;
+  end;
+end;
+
+procedure TFormTest.TestReturnInATextFieldSubmitsTheForm;
+var
+  F: TForm;
+  T: TTextField;
+begin
+  { TPromptLine CONSUMES Enter and calls its own Submit - which clears the
+    field. A TTextField that does not tell the form therefore swallows the key:
+    the operator types a name and presses Return and NOTHING IS SUBMITTED. }
+  F := TForm.Create(FTheme);
+  try
+    F.OnSubmit := OnInit;
+    T := TTextField.Create(F, 'name');
+    T.SetValue('hildi-local');
+    T.Focused := True;
+    F.HandleEvent(EnterKey);
+    AssertEquals('return submitted the form', 1, FSubmitted);
+  finally
+    F.Free;
+  end;
+end;
+
+procedure TFormTest.TestReturnInATextFieldDoesNotEatTheValue;
+var
+  F: TForm;
+  T: TTextField;
+begin
+  { The other half of the same bug: TPromptLine.Submit CLEARS its text. If the
+    field lets that through, the value the operator just typed is gone by the
+    time the form validates. }
+  F := TForm.Create(FTheme);
+  try
+    F.OnSubmit := OnInit;
+    T := TTextField.Create(F, 'name');
+    T.SetValue('hildi-local');
+    T.Focused := True;
+    F.HandleEvent(EnterKey);
+    AssertEquals('the value survives Return', 'hildi-local', T.Value);
   finally
     F.Free;
   end;

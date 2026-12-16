@@ -619,6 +619,14 @@ end;
 
 function TTextField.HandleEvent(const E: TInputEvent): Boolean;
 begin
+  { RETURN IS THE FORM'S, not the prompt line's. TPromptLine consumes Enter and
+    calls its own Submit, which CLEARS the text and adds it to a history a form
+    field does not have - so passing Enter through swallowed the key: the
+    operator typed a name, pressed Return, and nothing was submitted while the
+    value vanished. Declining the key lets TForm submit it (its DefaultAction,
+    or Submit). }
+  if (E.Kind = ikKey) and (E.Key.Kind = kkEnter) then
+    Exit(False);
   Result := FEdit.HandleEvent(E);
   if Result and (FForm <> nil) then
     FForm.FieldChanged(Self);
@@ -1529,6 +1537,16 @@ begin
       if A <> nil then
       begin
         A.Activate;
+        Result := True;
+      end
+      else
+      begin
+        { NO default action: the form still means Submit. Return is the key
+          every operator reaches for, and a form that silently ignored it made
+          both dialogs unsubmittable from the keyboard - they have no
+          TFormAction at all. A default ACTION stays preferred because it can
+          do more than submit (the demo's save logs first). }
+        Submit;
         Result := True;
       end;
     end;
