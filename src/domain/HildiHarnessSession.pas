@@ -19,7 +19,7 @@ uses
   HildiApprovalStore, HildiCommandTool,
   HildiFiles,
   HildiSession, HildiSessionStore,
-  HildiStore,
+  HildiStore, HildiBlobs, HildiImageResolver,
   ChangesTypes, ChangesStore, HildiChangesStore,
   HildiChangesRecorder, HildiChangesRevert,
   ChangesLog, HildiHash,
@@ -46,6 +46,14 @@ type
     FConversation: IConversationStore;
     FClient: TLLMClient;
     FTools: TToolRegistry;
+    { The blob store, created from the session store. Nil when there is no store
+      - an in-memory session cannot keep image bytes, so attach_image is simply
+      not offered rather than offered and broken. }
+    FBlobs: TBlobStore;
+    { An INTERFACE field on purpose: the loop holds the same object as an
+      interface, so refcount is the owner. A Free here would double-free - the
+      same rule the board tools follow. }
+    FImageResolver: IImageResolver;
     FCommandTool: TCommandTool;
     FFileTool: TFileTool;
     FRecallTool: TRecallTool;
@@ -627,8 +635,17 @@ begin
   FFileTool := nil;
   FRecallTool.Free;
   FRecallTool := nil;
+  { The blob store first, then the resolver that reads from it: the resolver
+    holds a raw pointer to the store, so it must not outlive it. Dropping the
+    interface releases it by refcount. }
+  FImageResolver := nil;
   FTools.Free;
   FTools := nil;
+  { And the tool's raw pointer must be cleared before the store goes, or the
+    next AttachImage would dereference freed memory. }
+  BuiltinTools.Blobs := nil;
+  FBlobs.Free;
+  FBlobs := nil;
   FClient.Free;
   FClient := nil;
   FConversation := nil;
@@ -1906,6 +1923,16 @@ begin
       FActiveAgentName := AgentRow.Name;
     end;
 
+  { The blob store, from the session store. Created BEFORE the registry because
+    `attach_image` is only registered when a store is wired: a tool that
+    appeared to work and then dropped the image would be worse than no tool. }
+  if (FView.Store <> nil) and (FBlobs = nil) then
+  begin
+    FBlobs := TBlobStore.Create(FView.Store);
+    FImageResolver := TStoreImageResolver.Create(FBlobs);
+  end;
+  BuiltinTools.Blobs := FBlobs;
+
   FTools := TToolRegistry.Create;
   RegisterDefaultTools(FTools);
 
@@ -2096,6 +2123,9 @@ begin
   AgentConfig.RetryMaxAttempts := AConfig.RetryMaxAttempts;
 
   FLoop := TAgentLoop.Create(FClient, FConversation, FTools, AgentConfig);
+  { So an attachment reference hydrates into a data URI at send time. Nil is
+    fine: every attachment then becomes a placeholder naming the reason. }
+  FLoop.ImageResolver := FImageResolver;
   { A separate pool for parallel tool calls: the turn runs on FTurnPool, so tool
     jobs must not share it (a low concurrency would serialize or deadlock). }
   FToolPool := TExecutorScheduler.Create(4);

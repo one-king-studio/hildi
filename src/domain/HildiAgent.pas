@@ -364,6 +364,11 @@ type
       original behaviour). The session sets a pool SEPARATE from the turn pool,
       because the turn occupies a turn-pool worker while its tools run. }
     FToolPool: IAsyncScheduler;
+    { Hydrates an attachment reference into something the wire can carry. Nil
+      is a valid state: every attachment then degrades to a placeholder naming
+      the reason, which is better than a failed turn. A loop with no attachments
+      never touches it. }
+    FImageResolver: IImageResolver;
     { The response in flight is timed so the reasoning and content phases can be
       persisted per block: the first reasoning delta, the first content delta,
       and the resulting durations. }
@@ -461,6 +466,10 @@ type
       a pool separate from the turn pool (the turn occupies a turn-pool worker
       while its tools run). }
     property ToolPool: IAsyncScheduler read FToolPool write FToolPool;
+    { Hydrates an attachment reference into a URL the wire can carry. Nil means
+      every attachment degrades to a placeholder - never a failed turn. Set by
+      the session, which owns the blob store. }
+    property ImageResolver: IImageResolver read FImageResolver write FImageResolver;
     { True when the last turn was cancelled before any response was committed,
       so its messages were dropped. }
     property LastTurnDropped: Boolean read FLastTurnDropped;
@@ -1563,6 +1572,9 @@ var
 begin
   Result := Default(TChatRequest);
   Result.Messages := FStore.Messages;
+  { The seam that keeps src/llm/ store-free: the client asks for bytes and never
+    looks them up. Nil here means every attachment becomes a placeholder. }
+  Result.ImageResolver := FImageResolver;
 
   { PROMOTE pending attachments. A tool cannot put an image in its result - only
     a user message can carry one (SPEC D1) - so `attach_image` acknowledges in
