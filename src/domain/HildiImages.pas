@@ -74,6 +74,71 @@ function Optimize(const AData: string; const ALimits: TImageLimits;
   out AOut: string; out AInfo: TImageInfo; out AChanged: Boolean;
   out AError: TImageError): Boolean;
 
+{ --- operations -------------------------------------------------------- }
+
+type
+  { A rectangle in pixels. X2/Y2 = 0 means "to the edge". Out-of-bounds is
+    CLAMPED to the image and the caller is told. }
+  TImageRegion = record
+    X1, Y1, X2, Y2: Integer;
+  end;
+
+  TImageOpKind = (
+    ioCrop,        // a region -> an image of that region
+    ioScale,       // to Width x Height (0 = keep that axis' aspect)
+    ioInvert,      // 255 - luminance
+    ioThreshold,   // luminance > Level -> white, else black
+    ioStretch,     // map [Lo..Hi] luminance to 0..255, clamp outside
+    ioAlphaView    // the alpha channel as greyscale
+  );
+
+  TImageOpParams = record
+    Region: TImageRegion;   // ioCrop
+    Width, Height: Integer; // ioScale
+    Level: Integer;         // ioThreshold (0..255)
+    Lo, Hi: Integer;        // ioStretch (0..255)
+  end;
+
+  { Pixels matching a predicate. A CLOSED SET on purpose: "find pixels matching
+    an expression" is a query language by the back door. }
+  TImagePredicate = (
+    ipBright,        // luminance > threshold
+    ipDark,          // luminance <= threshold
+    ipNotBackground  // differs from the corner pixel by more than threshold
+  );
+
+  TMeasureResult = record
+    Width, Height: Integer;   // the image's size
+    Count: Integer;           // matching pixels
+    MinX, MinY, MaxX, MaxY: Integer;
+    CentroidX, CentroidY: Double;
+  end;
+
+  TIntArray = array of Integer;
+
+{ Apply ONE operation to encoded image bytes and return encoded bytes.
+
+  The decode/encode pair is the one Optimize already uses, so a GIF re-encoding
+  to PNG happens here too. An operation that cannot run is an error, never a
+  silent no-op. }
+function ApplyImageOp(const AData: string; AOp: TImageOpKind;
+  const AParams: TImageOpParams; out AOut: string; out AInfo: TImageInfo;
+  out AError: TImageError): Boolean;
+
+{ Measure the pixels matching APredicate inside ARegion (X2/Y2 = 0 -> to the
+  edge). Returns the bounding box, the centroid, and how many matched. }
+function MeasurePixels(const AData: string; const ARegion: TImageRegion;
+  APredicate: TImagePredicate; AThreshold: Integer;
+  out AResult: TMeasureResult; out AError: TImageError): Boolean;
+
+{ Horizontal runs of matching pixels on one row. Returns the START column of
+  each run (so a run's length is the gap to the next start, or to the width). }
+function MeasureRowRuns(const AData: string; AY: Integer;
+  APredicate: TImagePredicate; AThreshold: Integer;
+  out AStarts: TIntArray; out AWidth, AHeight: Integer;
+  out AError: TImageError): Boolean;
+
+
 implementation
 
 uses
@@ -473,6 +538,331 @@ begin
     end;
   end;
   Result := True;
+end;
+
+{ --- operations --------------------------------------------------------- }
+
+type
+  { A decoded image plus its mime, so the encode path knows what to write. }
+  TLoaded = record
+    Img: TFPMemoryImage;
+    Mime: string;
+  end;
+
+function LoadForOp(const AData: string; out ALoaded: TLoaded;
+  out AError: TImageError): Boolean;
+var
+  W, H: Integer;
+  Mime: string;
+begin
+  Result := False;
+  ALoaded.Img := nil;
+  ALoaded.Mime := '';
+  AError := ieNone;
+
+  Mime := SniffMime(AData);
+  if Mime = '' then
+  begin
+    AError := ieUnsupportedType;
+    Exit;
+  end;
+  { The bomb guard first, exactly as Optimize does: never decode a header that
+    claims more than the dimension cap. }
+  if not ReadHeaderDimensions(AData, W, H, Mime) then
+  begin
+    AError := ieDecodeFailed;
+    Exit;
+  end;
+  if (W > DefaultImageLimits.MaxDimension) or
+     (H > DefaultImageLimits.MaxDimension) then
+  begin
+    AError := ieDimensionsTooLarge;
+    Exit;
+  end;
+  if not DecodeFrom(AData, Mime, ALoaded.Img) then
+  begin
+    AError := ieDecodeFailed;
+    Exit;
+  end;
+  ALoaded.Mime := Mime;
+  Result := True;
+end;
+
+function Luma(const C: TFPColor): Integer; inline;
+begin
+  Result := (C.Red shr 8 + C.Green shr 8 + C.Blue shr 8) div 3;
+end;
+
+procedure ClampRegion(const ARegion: TImageRegion; AW, AH: Integer;
+  out AX1, AY1, AX2, AY2: Integer);
+begin
+  AX1 := ARegion.X1;
+  AY1 := ARegion.Y1;
+  AX2 := ARegion.X2;
+  AY2 := ARegion.Y2;
+  if AX2 <= 0 then AX2 := AW - 1;      // 0 means "to the edge"
+  if AY2 <= 0 then AY2 := AH - 1;
+  if AX1 < 0 then AX1 := 0;
+  if AY1 < 0 then AY1 := 0;
+  if AX2 > AW - 1 then AX2 := AW - 1;
+  if AY2 > AH - 1 then AY2 := AH - 1;
+  if AX2 < AX1 then AX2 := AX1;
+  if AY2 < AY1 then AY2 := AY1;
+end;
+
+function ApplyImageOp(const AData: string; AOp: TImageOpKind;
+  const AParams: TImageOpParams; out AOut: string; out AInfo: TImageInfo;
+  out AError: TImageError): Boolean;
+var
+  L: TLoaded;
+  Dst: TFPMemoryImage;
+  X, Y, X1, Y1, X2, Y2, NW, NH, V, Lo, Hi, Lv: Integer;
+  C: TFPColor;
+  OutMime: string;
+begin
+  AOut := '';
+  AError := ieNone;
+  AInfo := Default(TImageInfo);
+  if not LoadForOp(AData, L, AError) then
+    Exit(False);
+  try
+    Dst := nil;
+    try
+      case AOp of
+        ioCrop:
+          begin
+            ClampRegion(AParams.Region, L.Img.Width, L.Img.Height,
+              X1, Y1, X2, Y2);
+            NW := X2 - X1 + 1;
+            NH := Y2 - Y1 + 1;
+            Dst := TFPMemoryImage.Create(NW, NH);
+            for Y := 0 to NH - 1 do
+              for X := 0 to NW - 1 do
+                Dst.Colors[X, Y] := L.Img.Colors[X + X1, Y + Y1];
+          end;
+
+        ioScale:
+          begin
+            { 0 on an axis means "derive it to keep the aspect". }
+            NW := AParams.Width;
+            NH := AParams.Height;
+            if (NW <= 0) and (NH <= 0) then
+            begin
+              AError := ieDecodeFailed;
+              Exit(False);
+            end;
+            if NW <= 0 then
+              NW := Max(1, Round(L.Img.Width * NH / L.Img.Height));
+            if NH <= 0 then
+              NH := Max(1, Round(L.Img.Height * NW / L.Img.Width));
+            { The same cap as the bomb guard: an unbounded scale-up is a denial of
+              service against ourselves.}
+            if (NW > DefaultImageLimits.MaxDimension) or
+               (NH > DefaultImageLimits.MaxDimension) then
+            begin
+              AError := ieDimensionsTooLarge;
+              Exit(False);
+            end;
+            Dst := TFPMemoryImage.Create(NW, NH);
+            Downscale(L.Img, NW, NH, Dst);
+          end;
+
+        ioInvert:
+          begin
+            Dst := TFPMemoryImage.Create(L.Img.Width, L.Img.Height);
+            for Y := 0 to L.Img.Height - 1 do
+              for X := 0 to L.Img.Width - 1 do
+              begin
+                C := L.Img.Colors[X, Y];
+                C.Red := (255 - (C.Red shr 8)) * 257;
+                C.Green := (255 - (C.Green shr 8)) * 257;
+                C.Blue := (255 - (C.Blue shr 8)) * 257;
+                Dst.Colors[X, Y] := C;
+              end;
+          end;
+
+        ioThreshold:
+          begin
+            Lv := AParams.Level;
+            if (Lv < 0) or (Lv > 255) then
+            begin
+              AError := ieDecodeFailed;
+              Exit(False);
+            end;
+            Dst := TFPMemoryImage.Create(L.Img.Width, L.Img.Height);
+            for Y := 0 to L.Img.Height - 1 do
+              for X := 0 to L.Img.Width - 1 do
+              begin
+                if Luma(L.Img.Colors[X, Y]) > Lv then V := 255 else V := 0;
+                C.Red := V * 257; C.Green := V * 257; C.Blue := V * 257;
+                C.Alpha := 65535;
+                Dst.Colors[X, Y] := C;
+              end;
+          end;
+
+        ioStretch:
+          begin
+            Lo := AParams.Lo; Hi := AParams.Hi;
+            if (Hi <= Lo) or (Lo < 0) or (Hi > 255) then
+            begin
+              AError := ieDecodeFailed;
+              Exit(False);
+            end;
+            Dst := TFPMemoryImage.Create(L.Img.Width, L.Img.Height);
+            for Y := 0 to L.Img.Height - 1 do
+              for X := 0 to L.Img.Width - 1 do
+              begin
+                V := Luma(L.Img.Colors[X, Y]);
+                if V < Lo then V := Lo;
+                if V > Hi then V := Hi;
+                V := (V - Lo) * 255 div (Hi - Lo);
+                C.Red := V * 257; C.Green := V * 257; C.Blue := V * 257;
+                C.Alpha := 65535;
+                Dst.Colors[X, Y] := C;
+              end;
+          end;
+
+        ioAlphaView:
+          begin
+            Dst := TFPMemoryImage.Create(L.Img.Width, L.Img.Height);
+            for Y := 0 to L.Img.Height - 1 do
+              for X := 0 to L.Img.Width - 1 do
+              begin
+                V := L.Img.Colors[X, Y].Alpha shr 8;
+                C.Red := V * 257; C.Green := V * 257; C.Blue := V * 257;
+                C.Alpha := 65535;
+                Dst.Colors[X, Y] := C;
+              end;
+          end;
+      end;
+
+      OutMime := WriteMimeFor(L.Mime);
+      if not EncodeTo(Dst, L.Mime, AOut) then
+      begin
+        AError := ieEncodeFailed;
+        Exit(False);
+      end;
+      AInfo.MimeType := OutMime;
+      AInfo.Width := Dst.Width;
+      AInfo.Height := Dst.Height;
+      AInfo.Bytes := Length(AOut);
+      Result := True;
+    finally
+      Dst.Free;
+    end;
+  finally
+    L.Img.Free;
+  end;
+end;
+
+function Matches(const C: TFPColor; APredicate: TImagePredicate;
+  AThreshold: Integer; ACorner: TFPColor): Boolean; inline;
+var
+  L, Lc: Integer;
+begin
+  L := Luma(C);
+  case APredicate of
+    ipBright: Result := L > AThreshold;
+    ipDark:   Result := L <= AThreshold;
+  else
+    begin
+      Lc := Luma(ACorner);
+      Result := Abs(L - Lc) > AThreshold;
+    end;
+  end;
+end;
+
+function MeasurePixels(const AData: string; const ARegion: TImageRegion;
+  APredicate: TImagePredicate; AThreshold: Integer;
+  out AResult: TMeasureResult; out AError: TImageError): Boolean;
+var
+  L: TLoaded;
+  X, Y, X1, Y1, X2, Y2: Integer;
+  SumX, SumY: Int64;
+  Corner: TFPColor;
+begin
+  AResult := Default(TMeasureResult);
+  AError := ieNone;
+  if not LoadForOp(AData, L, AError) then
+    Exit(False);
+  try
+    AResult.Width := L.Img.Width;
+    AResult.Height := L.Img.Height;
+    ClampRegion(ARegion, L.Img.Width, L.Img.Height, X1, Y1, X2, Y2);
+    Corner := L.Img.Colors[0, 0];
+    AResult.MinX := MaxInt; AResult.MinY := MaxInt;
+    AResult.MaxX := -1;     AResult.MaxY := -1;
+    SumX := 0; SumY := 0;
+    for Y := Y1 to Y2 do
+      for X := X1 to X2 do
+        if Matches(L.Img.Colors[X, Y], APredicate, AThreshold, Corner) then
+        begin
+          Inc(AResult.Count);
+          Inc(SumX, X); Inc(SumY, Y);
+          if X < AResult.MinX then AResult.MinX := X;
+          if X > AResult.MaxX then AResult.MaxX := X;
+          if Y < AResult.MinY then AResult.MinY := Y;
+          if Y > AResult.MaxY then AResult.MaxY := Y;
+        end;
+    if AResult.Count > 0 then
+    begin
+      AResult.CentroidX := SumX / AResult.Count;
+      AResult.CentroidY := SumY / AResult.Count;
+    end
+    else
+    begin
+      AResult.MinX := 0; AResult.MinY := 0;
+    end;
+    Result := True;
+  finally
+    L.Img.Free;
+  end;
+end;
+
+function MeasureRowRuns(const AData: string; AY: Integer;
+  APredicate: TImagePredicate; AThreshold: Integer;
+  out AStarts: TIntArray; out AWidth, AHeight: Integer;
+  out AError: TImageError): Boolean;
+var
+  L: TLoaded;
+  X, N: Integer;
+  InRun: Boolean;
+  Corner: TFPColor;
+begin
+  AStarts := nil;
+  AWidth := 0; AHeight := 0;
+  AError := ieNone;
+  if not LoadForOp(AData, L, AError) then
+    Exit(False);
+  try
+    AWidth := L.Img.Width;
+    AHeight := L.Img.Height;
+    if (AY < 0) or (AY >= L.Img.Height) then
+    begin
+      AError := ieDecodeFailed;
+      Exit(False);
+    end;
+    Corner := L.Img.Colors[0, 0];
+    N := 0; InRun := False;
+    for X := 0 to L.Img.Width - 1 do
+    begin
+      if Matches(L.Img.Colors[X, AY], APredicate, AThreshold, Corner) then
+      begin
+        if not InRun then
+        begin
+          SetLength(AStarts, N + 1);
+          AStarts[N] := X;
+          Inc(N);
+          InRun := True;
+        end;
+      end
+      else
+        InRun := False;
+    end;
+    Result := True;
+  finally
+    L.Img.Free;
+  end;
 end;
 
 end.

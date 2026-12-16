@@ -27,28 +27,28 @@ Every primitive exists (`DecodeFrom`, `EncodeTo`, `SniffMime`,
 `ReadHeaderDimensions`). This phase is the operations over `TFPMemoryImage`,
 with no tools wired yet — so it can be tested in isolation.
 
-- [ ] **1.1** `Crop(ASrc, ARegion)` → a new image the size of the region,
+- [x] **1.1** `Crop(ASrc, ARegion)` → a new image the size of the region,
       clamped to the image bounds.
-- [ ] **1.2** `Scale(ASrc, AW, AH)` → a new image. Reuse the existing box
+- [x] **1.2** `Scale(ASrc, AW, AH)` → a new image. Reuse the existing box
       average `Downscale` for shrinking; enlarge by pixel replication or the
       same box filter.
-- [ ] **1.3** `Invert(ASrc)` — 255 − luminance per channel.
-- [ ] **1.4** `Threshold(ASrc, ALevel)` — luminance > level → white, else black.
-- [ ] **1.5** `Stretch(ASrc, ALo, AHi)` — map `[lo..hi]` to `[0..255]`, clamp.
-- [ ] **1.6** `AlphaView(ASrc)` — alpha as greyscale.
-- [ ] **1.7** Tests for each on fixtures with **known pixel values** — the
+- [x] **1.3** `Invert(ASrc)` — 255 − luminance per channel.
+- [x] **1.4** `Threshold(ASrc, ALevel)` — luminance > level → white, else black.
+- [x] **1.5** `Stretch(ASrc, ALo, AHi)` — map `[lo..hi]` to `[0..255]`, clamp.
+- [x] **1.6** `AlphaView(ASrc)` — alpha as greyscale.
+- [x] **1.7** Tests for each on fixtures with **known pixel values** — the
       number is asserted, not eyeballed.
 
 **Gate:** `make test SUITE=TImageOpsTest` green.
 
 ## Phase 2 — measurement
 
-- [ ] **2.1** `MeasureDimensions` — width × height + mime.
-- [ ] **2.2** `MeasureBoundingBox(ASrc, ARegion, APredicate, AThreshold)` —
+- [x] **2.1** `MeasureDimensions` — width × height + mime.
+- [x] **2.2** `MeasureBoundingBox(ASrc, ARegion, APredicate, AThreshold)` —
       bounding box, centroid, count of matching pixels.
-- [ ] **2.3** `MeasureRowRuns(ASrc, AY, APredicate, AThreshold)` — horizontal
+- [x] **2.3** `MeasureRowRuns(ASrc, AY, APredicate, AThreshold)` — horizontal
       runs on one row.
-- [ ] **2.4** Tests with the box **known by construction** — a throwaway probe
+- [x] **2.4** Tests with the box **known by construction** — a throwaway probe
       of this printed 1×1 because a flood fill never updated its bounds; the
       test pins real numbers.
 
