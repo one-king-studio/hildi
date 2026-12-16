@@ -272,6 +272,27 @@ var
   InHunk: Boolean;
   OldStart, OldCount, NewStart: Integer;
   AnyFile: Boolean;
+  { Cumulative line shift caused by the hunks already APPLIED to the current
+    file: each net add/removal moves every later hunk, whose @@ line numbers are
+    relative to the ORIGINAL file. Without this, hunk 2 looks at the original
+    line number in the now-shifted text, its context no longer matches, and it
+    is rejected - the "applied 1, rejected 5" report. }
+  LineDelta: Integer;
+
+  { Net lines a hunk adds: '+' lines minus '-' lines. Zero for a context-only
+    or rejected hunk. }
+  function HunkDelta: Integer;
+  var
+    K: Integer;
+  begin
+    Result := 0;
+    for K := 0 to High(Hunk) do
+      if Hunk[K] <> '' then
+        case Hunk[K][1] of
+          '+': Inc(Result);
+          '-': Dec(Result);
+        end;
+  end;
 
   procedure FlushHunk;
   var
@@ -279,8 +300,12 @@ var
   begin
     if Length(Hunk) = 0 then
       Exit;
-    if ApplyHunk(CurLines, OldStart, OldCount, Hunk) then
-      Inc(AResult.Applied)
+    { Match at the hunk's own start PLUS what earlier hunks shifted. }
+    if ApplyHunk(CurLines, OldStart + LineDelta, OldCount, Hunk) then
+    begin
+      Inc(AResult.Applied);
+      Inc(LineDelta, HunkDelta);
+    end
     else
     begin
       Inc(AResult.Rejected);
@@ -327,6 +352,8 @@ begin
         CurPath := StripPath(Trim(Copy(Lines[I], 5, MaxInt)), AStrip);
         if CurPath = '/dev/null' then
           CurPath := '';
+        { Each file's hunks number from ITS original lines, so the shift resets. }
+        LineDelta := 0;
         CurLines := nil;
         if CurPath <> '' then
         begin

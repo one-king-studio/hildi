@@ -2168,6 +2168,12 @@ begin
     '"content":{"type":"string","description":"Full file content to write."},' +
     '"reason":{"type":"string","description":"Short reason this write is needed."}' +
     '},"required":["path","content","reason"]}';
+  { Mutates the tree: keep it ordered. Two edits to one file in a PARALLEL batch
+    both read the original text and the later write wins - the first edit is
+    silently lost while both report success. It also avoids two writers sharing
+    WriteAtomic's deterministic temp name (the "could not write" failure seen
+    live). The v2 file tools already carry this flag. }
+  Spec.SerialOnly := True;
   ATools.Add(Spec, WriteFile);
 
   Spec.Name := 'file_edit';
@@ -2183,6 +2189,7 @@ begin
     '"replace_all":{"type":"boolean","description":"Replace every occurrence."},' +
     '"reason":{"type":"string","description":"Short reason this edit is needed."}' +
     '},"required":["path","old_string","new_string","reason"]}';
+  Spec.SerialOnly := True;   { mutates the tree; keep it ordered - see file_write }
   ATools.Add(Spec, EditFile);
 
   Spec.Name := 'file_list';

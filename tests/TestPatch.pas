@@ -35,6 +35,7 @@ type
     procedure TestBadContextIsRejectedNotFatal;
     procedure TestDryRunWritesNothing;
     procedure TestMultipleHunks;
+    procedure TestLaterHunksApplyAfterAnEarlierHunkShiftsLines;
   end;
 
 implementation
@@ -133,6 +134,32 @@ begin
   AssertEquals('two hunks', 2, R.Applied);
   AssertEquals('patched', 'a' + #10 + 'B' + #10 + 'c' + #10 + 'd' + #10 +
     'E' + #10, FIO.Wrote);
+end;
+
+procedure TPatchTest.TestLaterHunksApplyAfterAnEarlierHunkShiftsLines;
+var
+  R: TPatchResult;
+  Patch: string;
+begin
+  { THE SHIFT. Hunk 1 ADDS lines, so every later hunk's @@ line number is now
+    off by the net add. The @@ numbers are relative to the ORIGINAL file, so the
+    applier must track the cumulative delta - without it hunk 2 looks at the
+    original line in the shifted text, its context no longer matches, and it is
+    rejected. (Live symptom: applied 1, rejected 5 on a six-hunk patch.)
+
+    The existing TestMultipleHunks has equal adds and removes, so its delta is
+    zero and it never exercised this. }
+  FIO.Text := 'a' + #10 + 'b' + #10 + 'c' + #10 + 'd' + #10;
+  Patch := '--- a/a.txt' + #10 + '+++ b/a.txt' + #10 +
+    { hunk 1: replace b with TWO lines - net +1 }
+    '@@ -1,2 +1,3 @@' + #10 + ' a' + #10 + '-b' + #10 + '+B1' + #10 + '+B2' + #10 +
+    { hunk 2: at original line 4 (d), which is now line 5 after the +1 }
+    '@@ -3,2 +4,2 @@' + #10 + ' c' + #10 + '-d' + #10 + '+D' + #10;
+  AssertTrue('applied', Apply(Patch, 1, False, R));
+  AssertEquals('both hunks applied', 2, R.Applied);
+  AssertEquals('none rejected', 0, R.Rejected);
+  AssertEquals('patched',
+    'a' + #10 + 'B1' + #10 + 'B2' + #10 + 'c' + #10 + 'D' + #10, FIO.Wrote);
 end;
 
 initialization

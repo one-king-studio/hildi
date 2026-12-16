@@ -88,6 +88,7 @@ type
     procedure TestSymlinkOutIsRefused;
     procedure TestNoApprovalService;
     procedure TestRegisterAdvertisesSixGatedTools;
+    procedure TestMutatingFileToolsAreSerialOnly;
     procedure TestDescriptionsHintTheBashReplacement;
     procedure TestGlobMatchMatcher;
     procedure TestExactAllowPersists;
@@ -592,6 +593,30 @@ begin
     for I := 0 to High(Specs) do
       AssertTrue(Specs[I].Name + ' requires reason',
         Pos('"reason"', Specs[I].ParametersJson) > 0);
+  finally
+    Registry.Free;
+  end;
+end;
+
+procedure TFileToolTest.TestMutatingFileToolsAreSerialOnly;
+var
+  Registry: TToolRegistry;
+  Specs: TToolSpecArray;
+  I: Integer;
+begin
+  { A mutating tool run in a PARALLEL batch loses an edit: two edits to one file
+    both read the original text and the later write wins, so the first is
+    silently dropped while both report success. (Seen live in the wirthy session
+    - two file_edit calls on one file in one batch: one "replaced", the other
+    "could not write", and the write was lost.) The v2 mutators have carried
+    SerialOnly since they were added; file_write and file_edit did not. }
+  Registry := TToolRegistry.Create;
+  try
+    FTool.Register(Registry);
+    Specs := Registry.Specs;
+    for I := 0 to High(Specs) do
+      if (Specs[I].Name = 'file_write') or (Specs[I].Name = 'file_edit') then
+        AssertTrue(Specs[I].Name + ' is SerialOnly', Specs[I].SerialOnly);
   finally
     Registry.Free;
   end;
