@@ -728,12 +728,12 @@ help:
 
 # Renders the real widgets to a memory surface and dumps the painted rows, so
 # the design docs can be checked against actual output rather than memory.
-ui-capture: $(BIN)/ui-capture
-	$(BIN)/ui-capture
+ui-capture: $(DEBUG_BIN)/ui-capture
+	$(DEBUG_BIN)/ui-capture
 
-$(BIN)/ui-capture: $(EXAMPLES)/ui_capture.pas $(LIB_SRCS) $(TUILIB_SRCS) $(MARKDOWN_SRCS) $(CHANGES_SRCS)
-	@mkdir -p $(BIN) $(DBGUNITS)
-	$(FPC) $(FPCARGS) $(DEBUG) -Fu$(SRC) -Fu$(SRC)/app -Fu$(SRC)/domain -Fu$(SRC)/llm -Fu$(SRC)/tui/core -Fu$(SRC)/tui/terminal -Fu$(SRC)/fuzzy -Fu$(SRC)/tui/widgets -FU$(DBGUNITS) -FE$(BIN) -o$@ $<
+$(DEBUG_BIN)/ui-capture: $(EXAMPLES)/ui_capture.pas $(LIB_SRCS) $(TUILIB_SRCS) $(MARKDOWN_SRCS) $(CHANGES_SRCS)
+	@mkdir -p $(DEBUG_BIN) $(DBGUNITS)
+	$(FPC) $(FPCARGS) $(DEBUG) -Fu$(SRC) -Fu$(SRC)/app -Fu$(SRC)/domain -Fu$(SRC)/llm -Fu$(SRC)/tui/core -Fu$(SRC)/tui/terminal -Fu$(SRC)/fuzzy -Fu$(SRC)/tui/widgets -FU$(DBGUNITS) -FE$(DEBUG_BIN) -o$@ $<
 
 # Render a screen to an IMAGE, so it can be looked at rather than inferred.
 # The text dump above answers geometry; a picture answers "does this read
