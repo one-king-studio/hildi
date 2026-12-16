@@ -37,12 +37,13 @@ program tui_shots;
 
 uses
   {$ifdef unix}cthreads, cwstring,{$endif}
-  SysUtils, Classes,
+  SysUtils, Classes, FPImage,
   TUIBase, TUIInput, TUISurface, TUITheme, TUIWidget,
   TUIWidgetsModal, TUIWidgetsForm,
   HildiChat, HildiChatPanel,
   HildiStore,
-  HildiAgentForm, HildiProviderForm;
+  HildiAgentForm, HildiProviderForm,
+  TUIRaster;
 
 const
   DefaultW = 100;
@@ -321,6 +322,32 @@ begin
   writeln('wrote ', AOutPath, ' (', AW, 'x', AH, ' cells)');
 end;
 
+{ The PNG, rendered in-process: no OS rasterizer, no system font. The path is
+  AOutPath with .png for its extension, so a shot writes both beside each
+  other - the SVG is the diffable text form, the PNG is the picture. }
+procedure Rasterise(const S: TSurfaceMemory; const AOutPath: string);
+var
+  Rz: TRasterizer;
+  Img: TFPMemoryImage;
+  PngPath: string;
+begin
+  PngPath := ChangeFileExt(AOutPath, '.png');
+  Rz := TRasterizer.Create(9, 17);
+  try
+    Img := Rz.Render(S, Theme);
+    try
+      if WritePng(Img, PngPath) then
+        writeln('wrote ', PngPath, ' (', Img.Width, 'x', Img.Height, ' px)')
+      else
+        writeln('could not write ', PngPath);
+    finally
+      Img.Free;
+    end;
+  finally
+    Rz.Free;
+  end;
+end;
+
 { --- the registry ------------------------------------------------------- }
 
 function ScreenFor(const AName: string): TPaintScreen;
@@ -401,6 +428,7 @@ begin
     S.Clear(DefaultAttr);
     Paint(SR, Theme, ABW, ABH);
     Dump(S, ABW, ABH, OutPath);
+    Rasterise(S, OutPath);
   finally
     SR := nil;
     S := nil;
