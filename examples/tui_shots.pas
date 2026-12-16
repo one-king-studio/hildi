@@ -85,47 +85,8 @@ begin
 end;
 
 { --- colour: the 256-colour palette to RGB ------------------------------ }
-
-procedure PaletteRGB(AIndex: Byte; out R, G, B: Byte);
-var
-  V: Integer;
-begin
-  if AIndex < 16 then
-  begin
-    case AIndex of
-      0:  begin R := 0;   G := 0;   B := 0;   end;
-      1:  begin R := 128; G := 0;   B := 0;   end;
-      2:  begin R := 0;   G := 128; B := 0;   end;
-      3:  begin R := 128; G := 128; B := 0;   end;
-      4:  begin R := 0;   G := 0;   B := 128; end;
-      5:  begin R := 128; G := 0;   B := 128; end;
-      6:  begin R := 0;   G := 128; B := 128; end;
-      7:  begin R := 192; G := 192; B := 192; end;
-      8:  begin R := 128; G := 128; B := 128; end;
-      9:  begin R := 255; G := 0;   B := 0;   end;
-      10: begin R := 0;   G := 255; B := 0;   end;
-      11: begin R := 255; G := 255; B := 0;   end;
-      12: begin R := 0;   G := 0;   B := 255; end;
-      13: begin R := 255; G := 0;   B := 255; end;
-      14: begin R := 0;   G := 255; B := 255; end;
-    else begin R := 255; G := 255; B := 255; end;
-    end;
-  end
-  else if AIndex < 232 then
-  begin
-    { The 6x6x6 cube. }
-    V := AIndex - 16;
-    if V div 36 = 0 then R := 0 else R := 55 + 40 * (V div 36);
-    if (V div 6) mod 6 = 0 then G := 0 else G := 55 + 40 * ((V div 6) mod 6);
-    if V mod 6 = 0 then B := 0 else B := 55 + 40 * (V mod 6);
-  end
-  else
-  begin
-    { The 24-step greyscale ramp. }
-    V := 8 + 10 * (AIndex - 232);
-    R := V; G := V; B := V;
-  end;
-end;
+{ PaletteRGB lives in TUITheme now - one implementation, shared with the
+  rasterizer. This file used to carry its own copy. }
 
 function Hex2(V: Byte): string;
 begin

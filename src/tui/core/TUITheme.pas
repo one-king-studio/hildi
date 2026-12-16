@@ -56,6 +56,13 @@ function OnBg(const AAttr: TAttr; ABg: Byte): TAttr;
 { Add rendition flags to a role. }
 function WithStyle(const AAttr: TAttr; AStyle: TStyle): TAttr;
 
+{ The 256-colour index a TAttr stores, as RGB. ONE implementation, here: it is
+  the xterm palette, and both the SVG writer and the rasterizer need it - it
+  used to be copied into examples/tui_shots.pas, which is the copy this ends.
+
+  0..15 base ANSI, 16..231 the 6x6x6 cube, 232..255 the greyscale ramp. }
+procedure PaletteRGB(AIndex: Byte; out R, G, B: Byte);
+
 implementation
 
 uses
@@ -156,6 +163,48 @@ function WithStyle(const AAttr: TAttr; AStyle: TStyle): TAttr;
 begin
   Result := AAttr;
   Result.Style := Result.Style + AStyle;
+end;
+
+procedure PaletteRGB(AIndex: Byte; out R, G, B: Byte);
+var
+  V: Integer;
+begin
+  if AIndex < 16 then
+  begin
+    { The 16 base ANSI colours, at xterm's values. }
+    case AIndex of
+      0:  begin R := 0;   G := 0;   B := 0;   end;
+      1:  begin R := 128; G := 0;   B := 0;   end;
+      2:  begin R := 0;   G := 128; B := 0;   end;
+      3:  begin R := 128; G := 128; B := 0;   end;
+      4:  begin R := 0;   G := 0;   B := 128; end;
+      5:  begin R := 128; G := 0;   B := 128; end;
+      6:  begin R := 0;   G := 128; B := 128; end;
+      7:  begin R := 192; G := 192; B := 192; end;
+      8:  begin R := 128; G := 128; B := 128; end;
+      9:  begin R := 255; G := 0;   B := 0;   end;
+      10: begin R := 0;   G := 255; B := 0;   end;
+      11: begin R := 255; G := 255; B := 0;   end;
+      12: begin R := 0;   G := 0;   B := 255; end;
+      13: begin R := 255; G := 0;   B := 255; end;
+      14: begin R := 0;   G := 255; B := 255; end;
+    else begin R := 255; G := 255; B := 255; end;
+    end;
+  end
+  else if AIndex < 232 then
+  begin
+    { The 6x6x6 cube: 0 stays 0, otherwise 55 + 40 * level. }
+    V := AIndex - 16;
+    if V div 36 = 0 then R := 0 else R := 55 + 40 * (V div 36);
+    if (V div 6) mod 6 = 0 then G := 0 else G := 55 + 40 * ((V div 6) mod 6);
+    if V mod 6 = 0 then B := 0 else B := 55 + 40 * (V mod 6);
+  end
+  else
+  begin
+    { The 24-step greyscale ramp, 8 apart. }
+    V := 8 + 10 * (AIndex - 232);
+    R := V; G := V; B := V;
+  end;
 end;
 
 end.
