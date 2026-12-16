@@ -25,7 +25,7 @@ if [ -z "$BIN" ] || [ -z "$OUT" ]; then
 fi
 
 if [ "$#" -eq 0 ]; then
-  set -- provider agent
+  set -- provider agent blocks
 fi
 
 mkdir -p "$OUT"
