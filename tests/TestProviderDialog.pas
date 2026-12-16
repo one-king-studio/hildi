@@ -10,7 +10,8 @@ unit TestProviderDialog;
 interface
 
 uses
-  SysUtils, fpcunit, testregistry, HildiStore, HildiProviderDialog;
+  SysUtils, fpcunit, testregistry, HildiStore, HildiProviderDialog,
+  TUITheme, HildiProviderForm;
 
 type
   TProviderDialogTest = class(TTestCase)
@@ -26,6 +27,10 @@ type
     procedure TestAnUnnamedRowIsSkipped;
     procedure TestAnEmptyStoreGivesNoItems;
     procedure TestASecretNeverAppearsInASummary;
+    { THE ONE THAT WAS MISSING. Nothing constructed the form, so a crash at
+      construction - the five duplicate AddField calls - could sit on main with
+      a green gate. Constructing it is the whole test. }
+    procedure TestTheFormCanBeConstructed;
   end;
 
 implementation
@@ -147,6 +152,27 @@ begin
   S := ProviderSummary(R);
   AssertTrue('no bearer', Pos('Bearer', S) = 0);
   AssertTrue('no sk- prefix', Pos('sk-', S) = 0);
+end;
+
+procedure TProviderDialogTest.TestTheFormCanBeConstructed;
+var
+  Form: TProviderForm;
+  Keys: TStringArray;
+begin
+  { TFormField.Create registers the field with its form, and TForm.AddField
+    RAISES on a duplicate name. The form used to call AddField after every
+    Create, so it died the moment the dialog opened - and no test noticed,
+    because no test ever constructed it. }
+  SetLength(Keys, 2);
+  Keys[0] := 'fireworks';
+  Keys[1] := 'openrouter';
+  Form := nil;
+  try
+    Form := TProviderForm.Create(DarkTheme, Keys, False);
+    AssertTrue('constructed without raising', Form <> nil);
+  finally
+    Form.Free;
+  end;
 end;
 
 initialization

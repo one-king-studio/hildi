@@ -128,11 +128,10 @@ begin
   FSecret := TSecretField.Create(FForm, 'secret');
   FSecret.LabelText := 'api key (ctrl+x to clear)';
 
-  FForm.AddField(FName);
-  FForm.AddField(FKey);
-  FForm.AddField(FEndpoint);
-  FForm.AddField(FModel);
-  FForm.AddField(FSecret);
+  { NO AddField here. Each field registered itself in its own Create (TFormField.
+    Create calls AForm.AddField(Self)), and AddField RAISES on a duplicate name -
+    so these five lines made the dialog die the moment it opened. The form's own
+    comment above already says fields register at construction. }
   FForm.OnSubmit := OnFormSubmit;
   FForm.OnInvalid := OnFormInvalid;
 
