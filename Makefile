@@ -568,7 +568,7 @@ async-examples: $(ASYNC_SRCS)
 
 $(DEBUG_BIN)/hildi-tests: $(TESTS)/HildiTests.pas $(TEST_SRCS) $(LIB_SRCS) $(LLM_SRCS) $(TUILIB_SRCS) $(MARKDOWN_SRCS) $(ASYNC_SRCS) $(SHELL_SRCS) $(CHANGES_SRCS) $(MARKDOWN_SRCS) $(SQLITE_AR) $(MBEDTLS_STAMP) $(TLS_SHIM_OBJ) $(CACERT_OBJ) $(TLS_TEST_SERVER_OBJ)
 	@mkdir -p $(DEBUG_BIN) $(DBGUNITS)
-	$(FPC) $(FPCARGS) $(DEBUG) $(SQLITE_LDFLAGS) -k$(abspath $(TLS_TEST_SERVER_OBJ)) $(TLS_LDFLAGS) $(SYS_LDFLAGS) -Fu$(SRC) -Fu$(SRC)/app -Fu$(SRC)/domain -Fu$(SRC)/llm -Fu$(SRC)/tui -Fu$(SRC)/tui/core -Fu$(SRC)/tui/terminal -Fu$(SRC)/fuzzy -Fu$(SRC)/tui/widgets -Fu$(SRC)/async -Fu$(SRC)/shell -Fu$(SRC)/changes -Fu$(SRC)/markdown -Fu$(SRC)/fileignore -Fu$(TESTS) -FU$(DBGUNITS) -FE$(DEBUG_BIN) -o$@ $<
+	$(FPC) $(FPCARGS) $(DEBUG) $(SQLITE_LDFLAGS) -k$(abspath $(TLS_TEST_SERVER_OBJ)) $(TLS_LDFLAGS) $(SYS_LDFLAGS) -Fu$(SRC) -Fu$(SRC)/app -Fu$(SRC)/domain -Fu$(SRC)/llm -Fu$(SRC)/tui -Fu$(SRC)/tui/core -Fu$(SRC)/tui/terminal -Fu$(SRC)/fuzzy -Fu$(SRC)/tui/widgets -Fu$(SRC)/async -Fu$(SRC)/shell -Fu$(SRC)/changes -Fu$(SRC)/markdown -Fu$(SRC)/fileignore -Fu$(EXAMPLES) -Fu$(TESTS) -FU$(DBGUNITS) -FE$(DEBUG_BIN) -o$@ $<
 
 test-leak: libsqlite libmbedtls $(DEBUG_BIN)/hildi-tests-leak
 	HEAPTRC=$(HEAPTRC) $(DEBUG_BIN)/hildi-tests-leak $(TESTARGS)
@@ -760,3 +760,9 @@ $(DEBUG_BIN)/tui-shots: $(EXAMPLES)/tui_shots.pas $(LIB_SRCS) $(TUILIB_SRCS) $(M
 # artefact as editable PICTURES rather than braille inside a Pascal string.
 logo:
 	python3 scripts/gen-logo.py
+
+# Regenerate the ASCII glyph table the rasterizer draws from
+# docs/design/fonts/spleen-8x16.bdf (BSD 2-Clause). Same shape as logo: the
+# art is checked in, the Pascal table is generated from it.
+font:
+	python3 scripts/gen-font.py
