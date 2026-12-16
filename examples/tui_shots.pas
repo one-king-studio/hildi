@@ -229,10 +229,15 @@ begin
   Y := 2 + 4 * 3 + 1;
   Say(1, Y, 'the context bar, built by FormatContextUsage:');
   Inc(Y);
-  PutText(S, 2, Y, UnicodeString(FormatContextUsage(0, 1000)), ATheme.Text);
-  PutText(S, 30, Y, UnicodeString(FormatContextUsage(120, 1000)), ATheme.Text);
-  PutText(S, 58, Y, UnicodeString(FormatContextUsage(500, 1000)), ATheme.Text);
-  PutText(S, 86, Y, UnicodeString(FormatContextUsage(1000, 1000)), ATheme.Text);
+  { FIVE samples, and the 15% is the point of them: a FULL tenth is a solid
+    block (▓), and a >=5% remainder is the HALF cell (▒). The earlier set
+    (0/12/50/100) never produced a ▒, so the half cell was never seen. }
+  PutText(S, 2, Y, UnicodeString(FormatContextUsage(0, 1000000)), ATheme.Text);
+  PutText(S, 22, Y, UnicodeString(FormatContextUsage(121000, 1000000)), ATheme.Text);
+  PutText(S, 46, Y, UnicodeString(FormatContextUsage(150000, 1000000)), ATheme.Text);
+  PutText(S, 70, Y, UnicodeString(FormatContextUsage(500000, 1000000)), ATheme.Text);
+  Inc(Y);
+  PutText(S, 2, Y, UnicodeString(FormatContextUsage(1000000, 1000000)), ATheme.Text);
   Inc(Y, 2);
 
   Say(1, Y, 'TProgress - the eighth blocks, 0..100%:');
