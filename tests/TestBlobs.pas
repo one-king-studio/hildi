@@ -65,7 +65,7 @@ type
     procedure TestAnOversizedImageIsRescaled;
     procedure TestGarbageIsUnsupported;
     procedure TestWebpIsNotSniffed;
-    { Phase 5: the attach_image tool. It acknowledges in text and QUEUES the
+    { Phase 5: the image_attach tool. It acknowledges in text and QUEUES the
       attachment - it must never put an image in the tool result. }
     procedure TestAttachImageStoresAndAcknowledges;
     procedure TestAttachImageDoesNotPutAnImageInTheResult;
@@ -623,7 +623,7 @@ begin
     AssertTrue('refusal has a reason', Err <> ieNone);
 end;
 
-{ --- Phase 5: the attach_image tool --------------------------------------- }
+{ --- Phase 5: the image_attach tool --------------------------------------- }
 
 { Write APng bytes to a temp file and return its path. }
 function TBlobStoreTest.WriteTemp(const AName: string; const AData: string): string;

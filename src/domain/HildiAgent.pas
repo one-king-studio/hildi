@@ -563,7 +563,7 @@ type
     without standing up a whole loop. }
   TBuiltinTools = class
   public
-    { Injected before the registry is built. nil means attach_image is not
+    { Injected before the registry is built. nil means image_attach is not
       available, which is honest: without a store there is nowhere to put bytes,
       and a tool that appeared to work but dropped the image would be worse than
       no tool at all. FIELDS FIRST - Pascal does not allow a field after a
@@ -959,7 +959,7 @@ begin
   if BuiltinTools.Blobs <> nil then
   begin
     Spec := Default(TToolSpec);
-    Spec.Name := 'attach_image';
+    Spec.Name := 'image_attach';
     Spec.Description :=
       'Attach an image file (png, jpeg or gif) so you can SEE it. Returns a ' +
       'text acknowledgement with the dimensions and size; the image itself is ' +
@@ -1577,7 +1577,7 @@ begin
   Result.ImageResolver := FImageResolver;
 
   { PROMOTE pending attachments. A tool cannot put an image in its result - only
-    a user message can carry one (SPEC D1) - so `attach_image` acknowledges in
+    a user message can carry one (SPEC D1) - so `image_attach` acknowledges in
     text and leaves the attachment here, and the loop delivers the picture as a
     user message at the next request boundary (D2).
 

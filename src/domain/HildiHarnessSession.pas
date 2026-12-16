@@ -47,7 +47,7 @@ type
     FClient: TLLMClient;
     FTools: TToolRegistry;
     { The blob store, created from the session store. Nil when there is no store
-      - an in-memory session cannot keep image bytes, so attach_image is simply
+      - an in-memory session cannot keep image bytes, so image_attach is simply
       not offered rather than offered and broken. }
     FBlobs: TBlobStore;
     { An INTERFACE field on purpose: the loop holds the same object as an
@@ -1924,7 +1924,7 @@ begin
     end;
 
   { The blob store, from the session store. Created BEFORE the registry because
-    `attach_image` is only registered when a store is wired: a tool that
+    `image_attach` is only registered when a store is wired: a tool that
     appeared to work and then dropped the image would be worse than no tool. }
   if (FView.Store <> nil) and (FBlobs = nil) then
   begin
