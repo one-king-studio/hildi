@@ -10,6 +10,7 @@ uses
   Classes, SysUtils, fpcunit, testregistry,
   HildiStore, HildiBlobs, HildiSQLITE, HildiHash, HildiImageResolver,
   HildiSession, HildiSessionStore, LLMClient, HildiImages, Math,
+  FPImage, FPWritePNG,
   HildiAgent;
 
 type
@@ -22,6 +23,8 @@ type
     function Png(const AMarker: string): string;
     function TinyPng: string;
     function WriteTemp(const AName, AData: string): string;
+    { Read a fixture's bytes, for a call that takes encoded images not a path. }
+    function BytesOf(const APath: string): string;
     { Append one message carrying AAtts THROUGH THE CONVERSATION STORE and read
       it back. The layer that was silently dropping attachments. }
     function ConvoRoundTrip(
@@ -72,6 +75,13 @@ type
     procedure TestAttachImageMissingFileIsAReadableError;
     procedure TestAttachImageRejectsGarbage;
     procedure TestAttachImageWithoutAStoreIsUnavailable;
+    { Phase 4: the image tool. One handler, `op` discriminates; a path OR a
+      digest source; a new attachment by default, a file with out_path. }
+    procedure TestImageToolCropsByPathAndAttaches;
+    procedure TestImageToolMeasuresDimensions;
+    procedure TestImageToolAcceptsADigestSource;
+    procedure TestImageToolOutPathWritesAFile;
+    procedure TestImageToolUnknownOpIsAnError;
     { Phase 6: never silently dropped. A placeholder names the digest AND the
       dimensions, and mm_file:// is refused rather than forwarded. }
     procedure TestPlaceholderNamesDigestAndDimensions;
@@ -497,12 +507,36 @@ end;
 { A real 1x1 PNG, so these tests exercise the actual decoder rather than a
   hand-rolled byte imitation. 67 bytes, standard IHDR/IDAT/IEND. }
 function TBlobStoreTest.TinyPng: string;
+var
+  Img: TFPMemoryImage;
+  W: TFPCustomImageWriter;
+  FS: TMemoryStream;
+  X, Y: Integer;
+  C: TFPColor;
 begin
-  Result :=
-    #137'PNG'#13#10#26#10 +
-    #0#0#0#13'IHDR' + #0#0#0#1 + #0#0#0#1 + #8#6#0#0#0 +
-    #31#0#0#0#0 + #0#0#0#10'IDAT' + #120#156#99#0#1#0#0#5#0#1 +
-    #13#10#45#180 + #0#0#0#0'IEND' + #174#66#96#130;
+  { GENERATED, not hand-written. The hand-built byte string this replaced failed
+    a CRC check - the attach path never noticed (a 1x1 image is within every
+    limit, so Optimize returns it untouched WITHOUT decoding) but every
+    transform needs a real decode, and all four failed with ieDecodeFailed. }
+  Img := TFPMemoryImage.Create(1, 1);
+  FS := TMemoryStream.Create;
+  try
+    C.Red := 65535; C.Green := 65535; C.Blue := 65535; C.Alpha := 65535;
+    for Y := 0 to 0 do
+      for X := 0 to 0 do
+        Img.Colors[X, Y] := C;
+    W := TFPWriterPNG.Create;
+    try
+      W.ImageWrite(FS, Img);
+    finally
+      W.Free;
+    end;
+    SetLength(Result, FS.Size);
+    Move(FS.Memory^, Result[1], FS.Size);
+  finally
+    FS.Free;
+    Img.Free;
+  end;
 end;
 
 procedure TBlobStoreTest.TestSniffMimeUsesMagicBytesNotExtension;
@@ -626,6 +660,20 @@ end;
 { --- Phase 5: the image_attach tool --------------------------------------- }
 
 { Write APng bytes to a temp file and return its path. }
+function TBlobStoreTest.BytesOf(const APath: string): string;
+var
+  FS: TFileStream;
+begin
+  FS := TFileStream.Create(APath, fmOpenRead);
+  try
+    SetLength(Result, FS.Size);
+    if FS.Size > 0 then
+      FS.ReadBuffer(Result[1], FS.Size);
+  finally
+    FS.Free;
+  end;
+end;
+
 function TBlobStoreTest.WriteTemp(const AName: string; const AData: string): string;
 var
   Fs: TFileStream;
@@ -888,6 +936,121 @@ begin
     AssertTrue('became a data uri', Pos('data:image/png;base64,', Url) = 1);
   finally
     Res.Free;
+  end;
+end;
+
+{ --- Phase 4: the image tool ---------------------------------------------- }
+
+procedure TBlobStoreTest.TestImageToolCropsByPathAndAttaches;
+var
+  Path, Res, Err: string;
+begin
+  Res := '';
+  Err := '';
+  Path := WriteTemp('tool_crop.png', TinyPng);
+  BuiltinTools.Blobs := FBlobs;
+  BuiltinTools.PendingAttachments := nil;
+  try
+    AssertTrue('crop ok: ' + Err, BuiltinTools.Image(
+      '{"op":"crop","path":"' + Path + '","x1":0,"y1":0,"x2":0,"y2":0}',
+      Res, Err));
+    AssertEquals('a NEW attachment was queued', 1,
+      Length(BuiltinTools.PendingAttachments));
+    AssertTrue('ack quotes a digest', Pos('sha256:', Res) > 0);
+  finally
+    BuiltinTools.PendingAttachments := nil;
+    BuiltinTools.Blobs := nil;
+  end;
+end;
+
+procedure TBlobStoreTest.TestImageToolMeasuresDimensions;
+var
+  Path, Res, Err: string;
+begin
+  Res := '';
+  Err := '';
+  Path := WriteTemp('tool_dim.png', TinyPng);
+  BuiltinTools.Blobs := FBlobs;
+  BuiltinTools.PendingAttachments := nil;
+  try
+    AssertTrue('dimensions ok: ' + Err, BuiltinTools.Image(
+      '{"op":"dimensions","path":"' + Path + '"}', Res, Err));
+    AssertEquals('reports 1x1', '1x1', Res);
+    AssertEquals('a measurement attaches nothing', 0,
+      Length(BuiltinTools.PendingAttachments));
+  finally
+    BuiltinTools.PendingAttachments := nil;
+    BuiltinTools.Blobs := nil;
+  end;
+end;
+
+procedure TBlobStoreTest.TestImageToolAcceptsADigestSource;
+var
+  Path, Res, Err, Digest: string;
+  R: TBlobRef;
+  E: TBlobError;
+begin
+  Res := '';
+  Err := '';
+  { A digest (prefix) of a stored blob is as valid a source as a path. }
+  Path := WriteTemp('tool_dig.png', TinyPng);
+  BuiltinTools.Blobs := FBlobs;
+  BuiltinTools.PendingAttachments := nil;
+  try
+    AssertTrue('attach first', BuiltinTools.Image(
+      '{"op":"dimensions","path":"' + Path + '"}', Res, Err));
+    { Put the same bytes as a blob and crop BY ITS DIGEST. }
+    AssertTrue('put', FBlobs.Put(BytesOf(Path), 'image/png', '', '', 0, '',
+      R, E));
+    Digest := Copy(R.Digest, 1, 12);
+    AssertTrue('digest source works: ' + Err, BuiltinTools.Image(
+      '{"op":"crop","digest":"' + Digest + '","x1":0,"y1":0,"x2":0,"y2":0}',
+      Res, Err));
+    AssertEquals('cropped from the digest', 1,
+      Length(BuiltinTools.PendingAttachments));
+  finally
+    BuiltinTools.PendingAttachments := nil;
+    BuiltinTools.Blobs := nil;
+  end;
+end;
+
+procedure TBlobStoreTest.TestImageToolOutPathWritesAFile;
+var
+  Path, OutPath, Res, Err: string;
+begin
+  Res := '';
+  Err := '';
+  Path := WriteTemp('tool_out.png', TinyPng);
+  OutPath := IncludeTrailingPathDelimiter(FDir) + 'written.png';
+  BuiltinTools.Blobs := FBlobs;
+  BuiltinTools.PendingAttachments := nil;
+  try
+    AssertTrue('crop to file: ' + Err, BuiltinTools.Image(
+      '{"op":"crop","path":"' + Path + '","out_path":"' + OutPath +
+      '","x1":0,"y1":0,"x2":0,"y2":0}', Res, Err));
+    AssertTrue('the file exists', FileExists(OutPath));
+    AssertEquals('out_path attaches NOTHING', 0,
+      Length(BuiltinTools.PendingAttachments));
+  finally
+    BuiltinTools.PendingAttachments := nil;
+    BuiltinTools.Blobs := nil;
+  end;
+end;
+
+procedure TBlobStoreTest.TestImageToolUnknownOpIsAnError;
+var
+  Path, Res, Err: string;
+begin
+  Res := '';
+  Err := '';
+  Path := WriteTemp('tool_bad.png', TinyPng);
+  BuiltinTools.Blobs := FBlobs;
+  try
+    AssertFalse('refused', BuiltinTools.Image(
+      '{"op":"explode","path":"' + Path + '"}', Res, Err));
+    AssertTrue('names the unknown op', Pos('unknown op', Err) > 0);
+  finally
+    BuiltinTools.Blobs := nil;
   end;
 end;
 

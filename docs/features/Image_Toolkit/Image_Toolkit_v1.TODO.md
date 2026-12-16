@@ -68,15 +68,15 @@ with no tools wired yet — so it can be tested in isolation.
 
 ## Phase 4 — the `image` tool + the rename
 
-- [ ] **4.1** Rename `attach_image` → `image_attach` in
+- [x] **4.1** Rename `attach_image` → `image_attach` in
       `RegisterDefaultTools` (and its doc mentions).
-- [ ] **4.2** Add the `image` tool: `op` discriminates; `source` resolves to a
+- [x] **4.2** Add the `image` tool: `op` discriminates; `source` resolves to a
       path or a digest.
-- [ ] **4.3** `TImageSource` resolution: a digest prefix that matches >1 blob is
+- [x] **4.3** `TImageSource` resolution: a digest prefix that matches >1 blob is
       an **error naming the ambiguity**; no match is an error naming the digest.
-- [ ] **4.4** `out_path` given → write the file; absent → attach as a NEW
+- [x] **4.4** `out_path` given → write the file; absent → attach as a NEW
       attachment through the existing put-and-queue path.
-- [ ] **4.5** Tests: every `op` through the tool; digest input; ambiguous
+- [x] **4.5** Tests: every `op` through the tool; digest input; ambiguous
       prefix; `out_path` writes a file and attaches nothing.
 
 **Gate:** `make test SUITE=TImageToolTest` green.

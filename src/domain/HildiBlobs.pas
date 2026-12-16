@@ -104,6 +104,13 @@ type
     { The reference alone, without touching the bytes. }
     function Ref(const ADigest: string; out ARef: TBlobRef): Boolean;
 
+    { Resolve a digest PREFIX to a full digest. The acknowledgement quotes 12
+      hex characters and that is what the model has, so a prefix must resolve -
+      but an AMBIGUOUS prefix is an error naming the ambiguity, never a silent
+      pick of the first match. Exact digests also resolve here. }
+    function ResolveDigest(const APrefix: string;
+      out ADigest, AError: string): Boolean;
+
     property MaxBytes: Integer read FMaxBytes;
   end;
 
@@ -314,6 +321,77 @@ var
   R: TBlobRef;
 begin
   Result := Ref(ADigest, R);
+end;
+
+{ A digest PREFIX is what the model actually has: the acknowledgement quotes 12
+  hex characters. Exact digests resolve too, so a caller need not know which it
+  holds.
+
+  An ambiguous prefix is an ERROR naming the ambiguity - never a silent pick of
+  the first match. Picking one of two blobs would attach an image the model did
+  not ask for, and it would look like it worked. }
+function TBlobStore.ResolveDigest(const APrefix: string;
+  out ADigest, AError: string): Boolean;
+var
+  Stmt: TStmt;
+  Lock: TCriticalSection;
+  Matches: TStringList;
+  ExactRef: TBlobRef;
+begin
+  ADigest := '';
+  AError := '';
+  if APrefix = '' then
+  begin
+    AError := 'empty digest';
+    Exit(False);
+  end;
+
+  { An exact digest is the common case for a full hash: resolve it directly. }
+  if Ref(APrefix, ExactRef) then
+  begin
+    ADigest := APrefix;
+    Exit(True);
+  end;
+
+  Lock := FStore.Lock;
+  Lock.Acquire;
+  try
+    Matches := TStringList.Create;
+    try
+      Stmt := TStmt.Create(FStore.Db,
+        'SELECT digest FROM blobs WHERE digest LIKE ? LIMIT 2');
+      try
+        if not Stmt.Valid then
+        begin
+          AError := 'could not read the blob table';
+          Exit(False);
+        end;
+        Stmt.BindText(1, LowerCase(APrefix) + '%');
+        while Stmt.Step = SQLITE_ROW do
+          Matches.Add(Stmt.ColText(0));
+      finally
+        Stmt.Free;
+      end;
+
+      if Matches.Count = 0 then
+      begin
+        AError := 'no blob for digest ' + APrefix;
+        Exit(False);
+      end;
+      if Matches.Count > 1 then
+      begin
+        AError := 'ambiguous digest prefix "' + APrefix + '": matches ' +
+          IntToStr(Matches.Count) + ' blobs - give more characters';
+        Exit(False);
+      end;
+      ADigest := Matches[0];
+      Result := True;
+    finally
+      Matches.Free;
+    end;
+  finally
+    Lock.Release;
+  end;
 end;
 
 function TBlobStore.ByOriginalDigest(const AOrigDigest: string;

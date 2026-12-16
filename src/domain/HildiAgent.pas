@@ -582,6 +582,16 @@ type
       stored and appends the attachment to PendingAttachments, which the loop
       promotes into a user message at the next request boundary (D2). One code
       path, and no dependence on unverified provider behaviour. }
+    { THE image tool: one handler, `op` discriminates. Every result is TEXT -
+      an acknowledgement for a transform, numbers for a measurement. The image
+      never rides the result: it arrives as an attachment (or a file the caller
+      names via out_path).
+
+      `source` is a path OR a digest of a previous attachment. `out_path` writes
+      a file; absent, the result is attached as a NEW attachment. }
+    function Image(const AArgumentsJson: string;
+      out AResult: string; out AError: string;
+      AObserver: TToolObserver = nil): Boolean;
     function AttachImage(const AArgumentsJson: string;
       out AResult: string; out AError: string;
       AObserver: TToolObserver = nil): Boolean;
@@ -672,6 +682,295 @@ begin
     Result := Format('%.0f KB', [ABytes / 1024])
   else
     Result := IntToStr(ABytes) + ' B';
+end;
+
+{ Read an image from a source: a path on disk, or a digest (prefix) of a blob
+  already stored by a previous attachment. Both are first-class - the agent has
+  paths from the operator and digests from every acknowledgement it has seen. }
+function ResolveImageSource(const APath, ADigest: string;
+  ABlobs: TBlobStore; out AData: string; out AError: string): Boolean;
+var
+  Fs: TFileStream;
+  Ref: TBlobRef;
+  BlobErr: TBlobError;
+  FullDigest: string;
+begin
+  AData := '';
+  AError := '';
+  if APath <> '' then
+  begin
+    if not FileExists(APath) then
+    begin
+      AError := 'no such file: ' + APath;
+      Exit(False);
+    end;
+    try
+      Fs := TFileStream.Create(APath, fmOpenRead);
+      try
+        SetLength(AData, Fs.Size);
+        if Fs.Size > 0 then
+          Fs.ReadBuffer(AData[1], Fs.Size);
+      finally
+        Fs.Free;
+      end;
+      Result := True;
+    except
+      on E: Exception do
+      begin
+        AError := 'could not read ' + APath + ': ' + E.Message;
+        Result := False;
+      end;
+    end;
+    Exit;
+  end;
+
+  if ADigest = '' then
+  begin
+    AError := 'source is required: a path or a digest';
+    Exit(False);
+  end;
+  if ABlobs = nil then
+  begin
+    AError := 'no blob store: a digest source is not available';
+    Exit(False);
+  end;
+  { A PREFIX is what the model has - the acknowledgement quotes 12 hex chars.
+    ResolveDigest accepts a prefix or an exact digest, and refuses an ambiguous
+    one rather than picking a blob the model did not ask for. }
+  if not ABlobs.ResolveDigest(ADigest, FullDigest, AError) then
+    Exit(False);
+  if ABlobs.Get(FullDigest, AData, Ref, BlobErr) then
+    Exit(True);
+  AError := 'no blob for digest ' + FullDigest;
+  Result := False;
+end;
+
+function TBuiltinTools.Image(const AArgumentsJson: string;
+  out AResult: string; out AError: string;
+  AObserver: TToolObserver = nil): Boolean;
+var
+  Data: TJSONData;
+  Root: TJSONObject;
+  Op, Path, Digest, OutPath, Raw, Out_, Note, Name: string;
+  Params: TImageOpParams;
+  Info: TImageInfo;
+  Err: TImageError;
+  R: TMeasureResult;
+  Starts: TIntArray;
+  W, H, I, Pred: Integer;
+  Kind: TImageOpKind;
+  Obj: TJSONObject;
+  BoxArr: TJSONArray;
+  BoxObj: TJSONObject;
+  BlobList: TJSONArray;
+  Ref: TBlobRef;
+  BlobErr: TBlobError;
+  A: TAttachment;
+  Fs: TFileStream;
+begin
+  AResult := '';
+  AError := '';
+  Result := False;
+  if Blobs = nil then
+  begin
+    AError := 'image tools are not available in this session';
+    Exit;
+  end;
+
+  Op := ''; Path := ''; Digest := ''; OutPath := '';
+  Params := Default(TImageOpParams);
+  Params.ColourR := -1; Params.ColourG := -1; Params.ColourB := -1;
+  Data := nil;
+  try
+    try
+      Data := GetJSON(AArgumentsJson);
+    except
+      AError := 'arguments are not valid JSON';
+      Exit;
+    end;
+    if not (Data is TJSONObject) then
+    begin
+      AError := 'arguments must be a JSON object';
+      Exit;
+    end;
+    Root := TJSONObject(Data);
+    Op := Root.Get('op', '');
+    Path := Root.Get('path', '');
+    Digest := Root.Get('digest', '');
+    OutPath := Root.Get('out_path', '');
+
+    Params.Region.X1 := Root.Get('x1', 0);
+    Params.Region.Y1 := Root.Get('y1', 0);
+    Params.Region.X2 := Root.Get('x2', 0);
+    Params.Region.Y2 := Root.Get('y2', 0);
+    Params.Width := Root.Get('width', 0);
+    Params.Height := Root.Get('height', 0);
+    Params.Level := Root.Get('level', 128);
+    Params.Lo := Root.Get('lo', 0);
+    Params.Hi := Root.Get('hi', 255);
+    if Root.IndexOfName('colour_r') >= 0 then
+      Params.ColourR := Root.Get('colour_r', -1);
+    if Root.IndexOfName('colour_g') >= 0 then
+      Params.ColourG := Root.Get('colour_g', -1);
+    if Root.IndexOfName('colour_b') >= 0 then
+      Params.ColourB := Root.Get('colour_b', -1);
+
+    { boxes[] for annotate }
+    if Root.IndexOfName('boxes') >= 0 then
+    begin
+      Data := Root.Find('boxes');
+      if Data is TJSONArray then
+      begin
+        BoxArr := TJSONArray(Data);
+        SetLength(Params.Boxes, BoxArr.Count);
+        for I := 0 to BoxArr.Count - 1 do
+        begin
+          Params.Boxes[I] := Default(TImageBox);
+          if BoxArr.Items[I] is TJSONObject then
+          begin
+            BoxObj := TJSONObject(BoxArr.Items[I]);
+            Params.Boxes[I].Region.X1 := BoxObj.Get('x1', 0);
+            Params.Boxes[I].Region.Y1 := BoxObj.Get('y1', 0);
+            Params.Boxes[I].Region.X2 := BoxObj.Get('x2', 0);
+            Params.Boxes[I].Region.Y2 := BoxObj.Get('y2', 0);
+            Params.Boxes[I].Label_ := BoxObj.Get('label', '');
+          end;
+        end;
+      end;
+    end;
+  finally
+    Data.Free;
+  end;
+
+  if Op = '' then
+  begin
+    AError := 'op is required';
+    Exit;
+  end;
+
+  if not ResolveImageSource(Path, Digest, Blobs, Raw, AError) then
+    Exit;
+
+  { --- measurements: text only, never an attachment --- }
+  if (Op = 'dimensions') or (Op = 'bounding_box') or (Op = 'row_runs') then
+  begin
+    if Op = 'dimensions' then
+    begin
+      if not MeasurePixels(Raw, Params.Region, ipBright, 128, R, Err) then
+      begin
+        AError := 'could not read the image';
+        Exit;
+      end;
+      AResult := Format('%dx%d', [R.Width, R.Height]);
+      Exit(True);
+    end;
+
+    if Op = 'bounding_box' then
+    begin
+      Pred := 0;
+      if not MeasurePixels(Raw, Params.Region, ipBright, Params.Level, R, Err) then
+      begin
+        AError := 'could not read the image';
+        Exit;
+      end;
+      if R.Count = 0 then
+        AResult := 'no matching pixels'
+      else
+        AResult := Format('bbox x=%d..%d y=%d..%d (%dx%d), centroid (%.1f,%.1f), %d px',
+          [R.MinX, R.MaxX, R.MinY, R.MaxY, R.MaxX - R.MinX + 1,
+           R.MaxY - R.MinY + 1, R.CentroidX, R.CentroidY, R.Count]);
+      Exit(True);
+    end;
+
+    { row_runs }
+    if not MeasureRowRuns(Raw, Params.Region.Y1, ipBright, Params.Level,
+      Starts, W, H, Err) then
+    begin
+      AError := 'could not read the image';
+      Exit;
+    end;
+    AResult := IntToStr(Length(Starts)) + ' run(s)';
+    for I := 0 to High(Starts) do
+      AResult := AResult + Format(' %d', [Starts[I]]);
+    Exit(True);
+  end;
+
+  { --- a transform: produces an image --- }
+  { Map the op NAME to the enum here, once. An unknown op is a clear error -
+    never a silent default. }
+  if Op = 'crop' then
+    Kind := ioCrop
+  else if Op = 'scale' then
+    Kind := ioScale
+  else if Op = 'invert' then
+    Kind := ioInvert
+  else if Op = 'threshold' then
+    Kind := ioThreshold
+  else if Op = 'stretch' then
+    Kind := ioStretch
+  else if Op = 'alpha_view' then
+    Kind := ioAlphaView
+  else if Op = 'annotate' then
+    Kind := ioAnnotate
+  else
+  begin
+    AError := 'unknown op: ' + Op + ' (crop, scale, invert, threshold, ' +
+      'stretch, alpha_view, annotate, dimensions, bounding_box, row_runs)';
+    Exit(False);
+  end;
+
+  if not ApplyImageOp(Raw, Kind, Params, Out_, Info, Err) then
+  begin
+    AError := 'the operation failed (code ' + IntToStr(Ord(Err)) + ')';
+    Exit(False);
+  end;
+
+  { out_path: write a file, attach nothing. }
+  if OutPath <> '' then
+  begin
+    try
+      Fs := TFileStream.Create(OutPath, fmCreate);
+      try
+        if Length(Out_) > 0 then
+          Fs.WriteBuffer(Out_[1], Length(Out_));
+      finally
+        Fs.Free;
+      end;
+    except
+      on E: Exception do
+      begin
+        AError := 'could not write ' + OutPath + ': ' + E.Message;
+        Exit(False);
+      end;
+    end;
+    AResult := Format('%s -> %dx%d, %s (%s)', [Op, Info.Width, Info.Height,
+      HumanSize(Info.Bytes), OutPath]);
+    Exit(True);
+  end;
+
+  { No out_path: store as a NEW attachment and queue it for promotion. }
+  if not Blobs.Put(Out_, Info.MimeType, '', '', 0, '', Ref, BlobErr) then
+  begin
+    AError := 'could not store the result';
+    Exit(False);
+  end;
+  A := Default(TAttachment);
+  A.Source := asBlob;
+  A.Ref := Ref.Digest;
+  A.Width := Info.Width;
+  A.Height := Info.Height;
+  A.MimeType := Info.MimeType;
+  SetLength(PendingAttachments, Length(PendingAttachments) + 1);
+  PendingAttachments[High(PendingAttachments)] := A;
+
+  Note := Info.Note;
+  if Note <> '' then
+    AResult := Format('%s -> %dx%d, %s, sha256:%s (%s)', [Op, Info.Width,
+      Info.Height, HumanSize(Info.Bytes), Copy(Ref.Digest, 1, 12), Note])
+  else
+    AResult := Format('%s -> %dx%d, %s, sha256:%s', [Op, Info.Width,
+      Info.Height, HumanSize(Info.Bytes), Copy(Ref.Digest, 1, 12)]);
+  Result := True;
 end;
 
 function TBuiltinTools.AttachImage(const AArgumentsJson: string;
@@ -973,6 +1272,39 @@ begin
       '"description":"how much detail the model sees; higher costs more tokens"' +
       '}},"required":["path"]}';
     ATools.Add(Spec, BuiltinTools.AttachImage);
+
+    { THE image tool: one handler, `op` discriminates. Convert, crop, measure,
+      annotate - and get the result back as a new attachment or a file. }
+    Spec := Default(TToolSpec);
+    Spec.Name := 'image';
+    Spec.Description :=
+      'Examine an image. Takes a path OR a digest of a previous attachment. ' +
+      'op: crop (x1,y1,x2,y2), scale (width/height, 0 = keep aspect), invert, ' +
+      'threshold (level), stretch (lo,hi), alpha_view, annotate (boxes[] ' +
+      'with optional labels - draws outlines around what you found), ' +
+      'dimensions, bounding_box (predicate, threshold), row_runs (y). ' +
+      'A transform returns a NEW attachment by default (visible next turn) or ' +
+      'writes a file when out_path is given. A measurement returns numbers.';
+    Spec.ParametersJson :=
+      '{"type":"object","properties":{' +
+      '"op":{"type":"string","enum":["crop","scale","invert","threshold",' +
+      '"stretch","alpha_view","annotate","dimensions","bounding_box",' +
+      '"row_runs"],"description":"what to do"},' +
+      '"path":{"type":"string","description":"a file on disk"},' +
+      '"digest":{"type":"string","description":"a stored attachment digest"},' +
+      '"out_path":{"type":"string","description":"write the result here ' +
+      'instead of attaching it"},' +
+      '"x1":{"type":"integer"},"y1":{"type":"integer"},' +
+      '"x2":{"type":"integer"},"y2":{"type":"integer"},' +
+      '"width":{"type":"integer"},"height":{"type":"integer"},' +
+      '"level":{"type":"integer","description":"threshold 0..255"},' +
+      '"lo":{"type":"integer"},"hi":{"type":"integer"},' +
+      '"boxes":{"type":"array","items":{"type":"object","properties":{' +
+      '"x1":{"type":"integer"},"y1":{"type":"integer"},' +
+      '"x2":{"type":"integer"},"y2":{"type":"integer"},' +
+      '"label":{"type":"string"}}}}' +
+      '},"required":["op"]}';
+    ATools.Add(Spec, BuiltinTools.Image);
   end;
 end;
 
