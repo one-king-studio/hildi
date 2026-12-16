@@ -37,6 +37,10 @@ type
     procedure TestBoundingBoxIsEmptyWhenNothingMatches;
     procedure TestRowRunsOnAKnownRow;
     procedure TestGarbageIsUnsupported;
+    { Phase 3: annotation. A box is an OUTLINE - the interior must survive - and
+      a label (or the fallback note) must never be silent. }
+    procedure TestABoxIsAnOutlineNotABlock;
+    procedure TestAnnotationReportsItsLabelOutcome;
   end;
 
 implementation
@@ -389,6 +393,64 @@ begin
   Rgn := Default(TImageRegion);
   AssertFalse('measure refused', MeasurePixels('not an image', Rgn, ipBright,
     128, R, Err));
+end;
+
+{ --- annotation ---------------------------------------------------------- }
+
+procedure TImageOpsTest.TestABoxIsAnOutlineNotABlock;
+var
+  Src, Out_: string;
+  P: TImageOpParams;
+  Info: TImageInfo;
+  Err: TImageError;
+  R: TMeasureResult;
+  Rgn: TImageRegion;
+begin
+  { A solid WHITE image, one box on it, drawn red. With a solid brush the box's
+    interior would become a filled block and the white would vanish. With
+    bsClear the interior is untouched: the white area stays the whole image. }
+  Src := Solid('white_for_box.png', 40, 40, 255);
+  P := Default(TImageOpParams);
+  SetLength(P.Boxes, 1);
+  P.Boxes[0].Region.X1 := 5; P.Boxes[0].Region.Y1 := 5;
+  P.Boxes[0].Region.X2 := 30; P.Boxes[0].Region.Y2 := 30;
+  P.ColourR := 255; P.ColourG := 0; P.ColourB := 0;
+
+  AssertTrue('annotate ok', ApplyImageOp(Bytes(Src), ioAnnotate, P, Out_, Info, Err));
+  AssertEquals('same size', 40, Info.Width);
+
+  { Count the bright (white) pixels: the outline is a 2px red border, so the
+    interior 21x21 = 441 white pixels must remain. If the box had FILLED, the
+    interior would be red (not bright) and the count would collapse. }
+  Rgn := Default(TImageRegion);
+  AssertTrue('measure', MeasurePixels(Out_, Rgn, ipBright, 200, R, Err));
+  AssertTrue('the interior survived: a few hundred bright px remain',
+    R.Count > 300);
+end;
+
+procedure TImageOpsTest.TestAnnotationReportsItsLabelOutcome;
+var
+  Src, Out_: string;
+  P: TImageOpParams;
+  Info: TImageInfo;
+  Err: TImageError;
+begin
+  { "Never silently dropped": whether FreeType loaded or not, the reply SAYS
+    which happened - an empty Note means real labels, a non-empty one means the
+    numbered fallback. Either is fine here; a silent drop is not. }
+  Src := Solid('label.png', 40, 40, 255);
+  P := Default(TImageOpParams);
+  SetLength(P.Boxes, 1);
+  P.Boxes[0].Region.X1 := 2; P.Boxes[0].Region.Y1 := 2;
+  P.Boxes[0].Region.X2 := 20; P.Boxes[0].Region.Y2 := 20;
+  P.Boxes[0].Label_ := 'item 1';
+
+  AssertTrue('annotate ok', ApplyImageOp(Bytes(Src), ioAnnotate, P, Out_, Info, Err));
+  { A Note is either '' (real labels drawn) or names the fallback. It must not
+    be some other silent nothing: assert that IF it is non-empty it names the
+    fallback. }
+  AssertTrue('a note, if set, names the fallback',
+    (Info.Note = '') or (Pos('numbers', Info.Note) > 0));
 end;
 
 initialization

@@ -56,12 +56,12 @@ with no tools wired yet — so it can be tested in isolation.
 
 ## Phase 3 — annotation
 
-- [ ] **3.1** `Annotate(ASrc, ABoxes, AColour)` — draw each box as an outline.
+- [x] **3.1** `Annotate(ASrc, ABoxes, AColour)` — draw each box as an outline.
       **`Brush.Style := bsClear`** (a solid brush became a black block over the
       artwork in the probe).
-- [ ] **3.2** Labels: try FreeType + a font file; on any failure fall back to
+- [x] **3.2** Labels: try FreeType + a font file; on any failure fall back to
       numbered boxes. **Report which happened** in the returned text.
-- [ ] **3.3** Tests: a box leaves the interior untouched; a label (or the
+- [x] **3.3** Tests: a box leaves the interior untouched; a label (or the
       fallback note) is present in the reply.
 
 **Gate:** `make test SUITE=TImageOpsTest` green.

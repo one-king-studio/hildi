@@ -40,6 +40,10 @@ type
     MimeType: string;
     Width, Height: Integer;
     Bytes: Integer;
+    { Anything the caller must tell the operator. ioAnnotate sets it when it
+      could not render real labels and fell back to numbers - a missing label
+      must never be silent. }
+    Note: string;
   end;
 
   TImageLimits = record
@@ -89,14 +93,27 @@ type
     ioInvert,      // 255 - luminance
     ioThreshold,   // luminance > Level -> white, else black
     ioStretch,     // map [Lo..Hi] luminance to 0..255, clamp outside
-    ioAlphaView    // the alpha channel as greyscale
+    ioAlphaView,   // the alpha channel as greyscale
+    ioAnnotate     // draw labelled boxes onto the ORIGINAL image
   );
+
+  { One box to draw and what to call it. The counting case: one per item. }
+  TImageBox = record
+    Region: TImageRegion;
+    Label_: string;      // '' -> the box is drawn anyway, unlabelled
+  end;
+
+  TImageBoxArray = array of TImageBox;
 
   TImageOpParams = record
     Region: TImageRegion;   // ioCrop
     Width, Height: Integer; // ioScale
     Level: Integer;         // ioThreshold (0..255)
     Lo, Hi: Integer;        // ioStretch (0..255)
+    Boxes: TImageBoxArray;  // ioAnnotate
+    { ioAnnotate outline colour, 0..255 per channel. -1 (the Default) means the
+      built-in red, so an unset record still draws something visible. }
+    ColourR, ColourG, ColourB: Integer;
   end;
 
   { Pixels matching a predicate. A CLOSED SET on purpose: "find pixels matching
@@ -143,7 +160,7 @@ implementation
 
 uses
   FPImage, FPReadPNG, FPWritePNG, FPReadJPEG, FPWriteJPEG,
-  FPReadGIF, Math;
+  FPReadGIF, Math, FPImgCanv, FPCanvas, FTFont;
 
 function DefaultImageLimits: TImageLimits;
 begin
@@ -610,6 +627,144 @@ begin
   if AY2 < AY1 then AY2 := AY1;
 end;
 
+{ --- annotation ---------------------------------------------------------- }
+
+{ A 3x5 digit set: the fallback when FreeType cannot be loaded. Only the digits
+  - a numbered box needs nothing else, and the legend lives in the text reply.
+  Each row is 3 bits, most significant first. }
+const
+  DigitGlyphs: array[0..9, 0..4] of Byte = (
+    (7, 5, 5, 5, 7),   // 0
+    (2, 2, 2, 2, 2),   // 1
+    (7, 1, 7, 4, 7),   // 2
+    (7, 1, 7, 1, 7),   // 3
+    (5, 5, 7, 1, 1),   // 4
+    (7, 4, 7, 1, 7),   // 5
+    (7, 4, 7, 5, 7),   // 6
+    (7, 1, 1, 1, 1),   // 7
+    (7, 5, 7, 5, 7),   // 8
+    (7, 5, 7, 1, 7)    // 9
+  );
+
+procedure DrawDigit(AImg: TFPMemoryImage; AX, AY, ADigit, AScale: Integer;
+  const AColor: TFPColor);
+var
+  R, Col, PX, PY, SX, SY: Integer;
+begin
+  if (ADigit < 0) or (ADigit > 9) then
+    Exit;
+  for R := 0 to 4 do
+    for Col := 0 to 2 do
+      if (DigitGlyphs[ADigit, R] shr (2 - Col)) and 1 = 1 then
+        for SY := 0 to AScale - 1 do
+          for SX := 0 to AScale - 1 do
+          begin
+            PX := AX + Col * AScale + SX;
+            PY := AY + R * AScale + SY;
+            if (PX >= 0) and (PX < AImg.Width) and (PY >= 0) and
+               (PY < AImg.Height) then
+              AImg.Colors[PX, PY] := AColor;
+          end;
+end;
+
+{ Try to make a FreeType font. nil when the library or the font file cannot be
+  loaded - the caller then falls back, and SAYS SO. }
+function TryFreeTypeFont(out AFont: TFreeTypeFont): Boolean;
+const
+  Candidates: array[0..3] of string = (
+    '/System/Library/Fonts/Supplemental/Arial.ttf',
+    '/System/Library/Fonts/Helvetica.ttc',
+    '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',
+    '/usr/share/fonts/TTF/DejaVuSans.ttf'
+  );
+var
+  I: Integer;
+begin
+  Result := False;
+  AFont := nil;
+  for I := 0 to High(Candidates) do
+  begin
+    if not FileExists(Candidates[I]) then
+      Continue;
+    try
+      AFont := TFreeTypeFont.Create;
+      AFont.Name := Candidates[I];
+      AFont.Size := 16;
+      Result := True;
+      Exit;
+    except
+      on E: Exception do
+      begin
+        FreeAndNil(AFont);
+        { The library did not load, or the font file is unreadable. Either way
+          this is the fallback path - keep looking, then give up quietly. }
+      end;
+    end;
+  end;
+end;
+
+{ Draw the boxes onto AImg. An OUTLINE, always: Brush.Style := bsClear. With a
+  solid brush the interior fills - a red box became a black block that hid the
+  item it pointed at. }
+procedure DrawBoxes(AImg: TFPMemoryImage; const AParams: TImageOpParams;
+  out ANote: string);
+var
+  Canvas: TFPImageCanvas;
+  Font: TFreeTypeFont;
+  HasFont: Boolean;
+  I, X1, Y1, X2, Y2, R, G, B: Integer;
+  Col, Ink: TFPColor;
+begin
+  ANote := '';
+  R := AParams.ColourR; G := AParams.ColourG; B := AParams.ColourB;
+  if (R < 0) or (G < 0) or (B < 0) then      // the Default record: red
+  begin
+    R := 255; G := 0; B := 0;
+  end;
+  Col.Red := R * 257; Col.Green := G * 257; Col.Blue := B * 257;
+  Col.Alpha := 65535;
+
+  HasFont := TryFreeTypeFont(Font);
+  Canvas := TFPImageCanvas.Create(AImg);
+  try
+    Canvas.Brush.Style := bsClear;           // OUTLINE, never a filled block
+    Canvas.Pen.FPColor := Col;
+    Canvas.Pen.Width := 2;
+
+    for I := 0 to High(AParams.Boxes) do
+    begin
+      ClampRegion(AParams.Boxes[I].Region, AImg.Width, AImg.Height,
+        X1, Y1, X2, Y2);
+      Canvas.Rectangle(X1, Y1, X2, Y2);
+
+      if HasFont and (AParams.Boxes[I].Label_ <> '') then
+      begin
+        try
+          Font.FPColor := Col;
+          Canvas.Font := Font;
+          Canvas.TextOut(X1 + 2, Y1 + 2, AParams.Boxes[I].Label_);
+        except
+          on E: Exception do
+          begin
+            { A font that loaded but cannot draw: degrade and report. }
+            HasFont := False;
+            ANote := 'labels rendered as numbers (FreeType unavailable)';
+          end;
+        end;
+      end
+      else if not HasFont then
+        DrawDigit(AImg, X1 + 2, Y1 + 2, (I + 1) mod 10, 3, Col);
+    end;
+
+    if not HasFont and (Length(AParams.Boxes) > 0) then
+      ANote := 'labels rendered as numbers (FreeType unavailable)';
+  finally
+    Canvas.Free;
+    Font.Free;
+  end;
+end;
+
+
 function ApplyImageOp(const AData: string; AOp: TImageOpKind;
   const AParams: TImageOpParams; out AOut: string; out AInfo: TImageInfo;
   out AError: TImageError): Boolean;
@@ -618,7 +773,7 @@ var
   Dst: TFPMemoryImage;
   X, Y, X1, Y1, X2, Y2, NW, NH, V, Lo, Hi, Lv: Integer;
   C: TFPColor;
-  OutMime: string;
+  OutMime, Note: string;
 begin
   AOut := '';
   AError := ieNone;
@@ -734,6 +889,15 @@ begin
                 Dst.Colors[X, Y] := C;
               end;
           end;
+
+        ioAnnotate:
+          begin
+            { Draw ON THE ORIGINAL: copy it, then draw. The annotation is not a
+              new picture, it is the operator's own picture with boxes on it. }
+            Dst := TFPMemoryImage.Create(L.Img.Width, L.Img.Height);
+            Dst.Assign(L.Img);
+            DrawBoxes(Dst, AParams, Note);
+          end;
       end;
 
       OutMime := WriteMimeFor(L.Mime);
@@ -746,6 +910,9 @@ begin
       AInfo.Width := Dst.Width;
       AInfo.Height := Dst.Height;
       AInfo.Bytes := Length(AOut);
+      { Report a degraded label: a box whose label vanished silently is the
+        "never silently dropped" rule broken again. }
+      AInfo.Note := Note;
       Result := True;
     finally
       Dst.Free;
