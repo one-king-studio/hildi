@@ -29,24 +29,42 @@ fi
 
 mkdir -p "$OUT"
 
+# Which rasterizer? sips first: it renders the SVG at the DOCUMENT's size,
+# exactly. qlmanage draws a THUMBNAIL on a square canvas, so a 900x578 image
+# comes back 1000x1000 letterboxed in dead margin. Both hand the glyphs to the
+# system font - that is what the bundled-font work (Rasterizer_v1.SPEC.md) fixes.
 RASTER=""
-if command -v qlmanage >/dev/null 2>&1; then
+if command -v sips >/dev/null 2>&1; then
+  RASTER="sips"
+elif command -v qlmanage >/dev/null 2>&1; then
   RASTER="qlmanage"
 fi
 
 for SCREEN in "$@"; do
   SVG="$OUT/$SCREEN.svg"
   "$BIN" "$SCREEN" "$SVG"
-  if [ -n "$RASTER" ]; then
-    rm -f "$OUT/$SCREEN.svg.png"
-    qlmanage -t -s 1000 -o "$OUT" "$SVG" >/dev/null 2>&1 || true
-    if [ -f "$OUT/$SCREEN.svg.png" ]; then
-      mv "$OUT/$SCREEN.svg.png" "$OUT/$SCREEN.png"
-      echo "wrote $OUT/$SCREEN.png"
-    else
-      echo "qlmanage produced no PNG for $SCREEN (the SVG is still there)" >&2
-    fi
-  else
-    echo "no qlmanage: wrote $SVG only (open it in a browser)" >&2
-  fi
+  case "$RASTER" in
+    sips)
+      rm -f "$OUT/$SCREEN.png"
+      if sips -s format png "$SVG" --out "$OUT/$SCREEN.png" >/dev/null 2>&1 &&
+         [ -f "$OUT/$SCREEN.png" ]; then
+        echo "wrote $OUT/$SCREEN.png"
+      else
+        echo "sips produced no PNG for $SCREEN (the SVG is still there)" >&2
+      fi
+      ;;
+    qlmanage)
+      rm -f "$OUT/$SCREEN.svg.png"
+      qlmanage -t -s 1000 -o "$OUT" "$SVG" >/dev/null 2>&1 || true
+      if [ -f "$OUT/$SCREEN.svg.png" ]; then
+        mv "$OUT/$SCREEN.svg.png" "$OUT/$SCREEN.png"
+        echo "wrote $OUT/$SCREEN.png"
+      else
+        echo "qlmanage produced no PNG for $SCREEN (the SVG is still there)" >&2
+      fi
+      ;;
+    *)
+      echo "no rasterizer (sips or qlmanage): wrote $SVG only (open it in a browser)" >&2
+      ;;
+  esac
 done
