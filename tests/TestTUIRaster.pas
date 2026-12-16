@@ -239,16 +239,36 @@ var
   S: TSurfaceMemory;
   Rz: TRasterizer;
   Img: TFPMemoryImage;
+  C: Cardinal;
+  I: Integer;
+const
+  { The 17 box-drawing glyphs the surface draws. An ARRAY, not a set literal -
+    a set holds 0..255 and these code points are > 255. }
+  Boxes: array[0..16] of Cardinal = (
+    $2500, $2501, $2502, $2503, $2508, $2514, $2518, $251C, $2524,
+    $252C, $2534, $253C, $2550, $256D, $256E, $256F, $2570);
 begin
-  S := MakeSurface(1, 1);
-  PutCell(S, 0, 0, #$2500, 255, 233);   { ─ }
+  { Every one of them lights pixels: a border glyph that went blank would leave
+    a hole in every frame the surface draws. }
   Rz := TRasterizer.Create(9, 17);
   try
+    S := MakeSurface(1, 1);
+    for I := 0 to High(Boxes) do
+    begin
+      C := Boxes[I];
+      PutCell(S, 0, 0, UnicodeString(WideChar(C)), 255, 233);
+      Img := Rz.Render(S, DarkTheme);
+      try
+        AssertTrue('box U+' + IntToHex(C, 4) + ' lights pixels',
+          CountLit(Img, 0, 0, 9, 17) > 0);
+      finally
+        Img.Free;
+      end;
+    end;
+    { And the horizontal rule is HORIZONTAL: the middle row is lit across. }
+    PutCell(S, 0, 0, #$2500, 255, 233);
     Img := Rz.Render(S, DarkTheme);
     try
-      AssertTrue('a horizontal rule lights pixels',
-        CountLit(Img, 0, 0, 9, 17) > 0);
-      { It is horizontal: the middle row is lit across the full width. }
       AssertTrue('across the row', CountLit(Img, 0, 8, 9, 1) > 0);
     finally
       Img.Free;
