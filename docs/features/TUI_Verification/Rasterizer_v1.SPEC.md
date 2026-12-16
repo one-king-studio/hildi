@@ -53,25 +53,16 @@ procedure PaletteRGB(AIndex: Byte; out R, G, B: Byte);
 ### The glyph source (in the tool)
 
 ```pascal
-type
-  TGlyphKind = (
-    gkBitmap,     // from the bundled table; ASCII
-    gkBraille,    // U+2800..U+28FF - a bitmask, computed
-    gkBox,        // U+2500..U+257F - line primitives
-    gkBlock,      // U+2580..U+259F - filled rectangles
-    gkPlaceholder // no glyph exists: draw something visible that says so
-  );
+{ The bundled ASCII table, generated from a BSD-2-Clause 8x16 bitmap font by
+  scripts/gen-font.py (examples/TUIAsciiFont.pas). ONE 8x16 bitmap per
+  printable code point - no other glyph is stored. }
+const
+  AsciiGlyphW = 8;
+  AsciiGlyphH = 16;
+  AsciiGlyphs: array[32..126] of array[0..15] of Byte;
 
-  { One cell of glyph coverage. A bitmap is a row-major bit field, MSB first,
-    sized the same for every glyph so drawing is a shift-and-test. }
-  TGlyphBitmap = record
-    Width, Height: Byte;
-    { Row-major, one bit per pixel, MSB-first in each byte. }
-    Bits: array of Byte;
-  end;
-
-{ The renderer asks: what do I do with this code point? }
-function GlyphKindOf(ACodepoint: Cardinal): TGlyphKind;
+{ The renderer asks: what do I do with this code point? It does not have a
+  GlyphKindOf helper - the dispatch is a handful of range checks in Render. }
 ```
 
 **A bitmap table for ASCII only.** The remaining categories are drawn by code:
@@ -85,20 +76,11 @@ function GlyphKindOf(ACodepoint: Cardinal): TGlyphKind;
 
 ### Colour and attributes
 
-```pascal
-type
-  { What the rasterizer needs from one cell. It reads the surface; it does not
-    own it. }
-  TCellPaint = record
-    Codepoint: Cardinal;    // the glyph
-    FgR, FgG, FgB: Byte;    // resolved by PaletteRGB - sfScreenBg already applied
-    BgR, BgG, BgB: Byte;
-    Bold, Dim: Boolean;     // the two rendition flags the theme uses
-  end;
-```
-
-`sfScreenBg` resolves to `Theme.Bg` before the cell becomes a `TCellPaint` —
-exactly what the SVG writer does today.
+`sfScreenBg` resolves to `Theme.Bg` before the glyph is painted — exactly what
+the SVG writer does today. There is no separate cell-paint record: `Render`
+reads the `TCell` the surface already holds and resolves its `Attr` through
+`PaletteRGB` as it walks. A field of a `TAttr` is a palette index; a field of a
+`TCell.Ch` is a `UnicodeString` whose first code point is the glyph.
 
 ### The renderer (in the tool)
 
@@ -106,13 +88,16 @@ exactly what the SVG writer does today.
 type
   TRasterizer = class
   public
-    { Cell size in pixels. A glyph bitmap is copied scaled to this, or 1:1. }
+    { Cell size in pixels. The 8x16 glyph is scaled into this by integer steps. }
     constructor Create(ACellW, ACellH: Integer);
-    { Paint a whole surface into a new image. Caller owns the result. }
+    { Paint a whole surface into a fresh image. Caller owns the result. }
     function Render(ASurface: TSurfaceMemory; ATheme: TTheme): TFPMemoryImage;
-    { Write the image as PNG. }
-    function WritePng(AImage: TFPMemoryImage; const APath: string): Boolean;
   end;
+
+{ Write an image as PNG (fcl-image TFPWriterPNG). A free function, not a method:
+  it is a plain encoder and needs no rasterizer state. Returns False on an I/O
+  failure rather than raising. }
+function WritePng(AImage: TFPMemoryImage; const APath: string): Boolean;
 ```
 
 `Render` walks the surface cell by cell, fills the background rectangle, then
@@ -123,8 +108,7 @@ draws the glyph in the foreground colour.
 ```pascal
 { The contract a golden-image test relies on:
     Render(surface) twice -> identical bytes
-    WritePng twice        -> identical bytes
-  Asserted by a test, not a promise. }
+  Asserted by a test, not a promise (TestTwoRendersAreIdentical). }
 ```
 
 ## Architecture

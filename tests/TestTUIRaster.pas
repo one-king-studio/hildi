@@ -29,6 +29,8 @@ type
     procedure TestAsciiTableIsComplete;
     procedure TestAGlyphPaintsItsPixels;
     procedure TestBrailleIsABitmask;
+    procedure TestBrailleAllMasks;
+    procedure TestPaletteRGB;
     procedure TestBoxDrawingDraws;
     procedure TestBlocksDraw;
     procedure TestAnUnknownGlyphIsAVisiblePlaceholder;
@@ -162,6 +164,74 @@ begin
     Rz.Free;
     S.Free;
   end;
+end;
+
+procedure TUIRasterTest.TestBrailleAllMasks;
+var
+  S: TSurfaceMemory;
+  Rz: TRasterizer;
+  Img: TFPMemoryImage;
+  Mask: Integer;
+  Lit: Integer;
+begin
+  { Every one of the 256 masks: a bit set means more pixels than a bit clear.
+    The one-dot case is checked against the empty cell, so this is not a tautology. }
+  S := MakeSurface(1, 1);
+  Rz := TRasterizer.Create(9, 17);
+  try
+    for Mask := 1 to 255 do
+    begin
+      PutCell(S, 0, 0, UnicodeString(WideChar($2800 + Mask)), 255, 233);
+      Img := Rz.Render(S, DarkTheme);
+      try
+        Lit := CountLit(Img, 0, 0, 9, 17);
+        AssertTrue('mask ' + IntToStr(Mask) + ' lights pixels', Lit > 0);
+      finally
+        Img.Free;
+      end;
+    end;
+    { And the empty mask lights nothing. }
+    PutCell(S, 0, 0, UnicodeString(WideChar($2800)), 255, 233);
+    Img := Rz.Render(S, DarkTheme);
+    try
+      AssertEquals('the empty mask lights nothing', 0, CountLit(Img, 0, 0, 9, 17));
+    finally
+      Img.Free;
+    end;
+  finally
+    Rz.Free;
+    S.Free;
+  end;
+end;
+
+procedure TUIRasterTest.TestPaletteRGB;
+var
+  R, G, B: Byte;
+begin
+  { The 16 base colours: black is 0,0,0 and bright white is 255,255,255. }
+  PaletteRGB(0, R, G, B);
+  AssertEquals('palette 0 red', 0, R);
+  AssertEquals('palette 0 green', 0, G);
+  AssertEquals('palette 0 blue', 0, B);
+  PaletteRGB(15, R, G, B);
+  AssertEquals('palette 15 red', 255, R);
+  AssertEquals('palette 15 green', 255, G);
+  AssertEquals('palette 15 blue', 255, B);
+  { A cube entry: 16 is the black corner of the cube. }
+  PaletteRGB(16, R, G, B);
+  AssertEquals('cube 16 red', 0, R);
+  { 196 = 16 + 5*36 -> the red corner (5,0,0) = 255,0,0. }
+  PaletteRGB(196, R, G, B);
+  AssertEquals('cube red corner', 255, R);
+  AssertEquals('cube red corner green', 0, G);
+  AssertEquals('cube red corner blue', 0, B);
+  { Greyscale: 232 is the darkest ramp step, 255 the lightest. }
+  PaletteRGB(232, R, G, B);
+  AssertEquals('ramp 232 is all channels equal', R, G);
+  AssertEquals('ramp 232 is all channels equal (b)', R, B);
+  AssertEquals('ramp 232 value', 8, R);
+  PaletteRGB(255, R, G, B);
+  AssertEquals('ramp 255 value', 238, R);
 end;
 
 procedure TUIRasterTest.TestBoxDrawingDraws;
