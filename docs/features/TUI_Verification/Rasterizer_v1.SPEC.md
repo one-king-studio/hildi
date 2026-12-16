@@ -20,14 +20,14 @@ Three pieces, in the order they are needed:
 
 ### Functional
 
-- [ ] `PaletteRGB(AIndex: Byte; out R, G, B: Byte)` exists once, in `src/tui/core`.
-- [ ] A screen (cells + attributes) rasterizes to an RGB image.
-- [ ] The image is written as a PNG by `fcl-image` — `TFPWriterPNG`, no external process.
-- [ ] Glyphs come from a bundled table, not the OS font.
-- [ ] Braille (U+2800–28FF) is computed from its bitmask, not stored.
-- [ ] Box drawing (U+2500–257F) is drawn from line primitives.
-- [ ] A glyph the renderer cannot draw becomes a visible placeholder, never a blank cell.
-- [ ] Rendering the same screen twice produces identical bytes.
+- [x] `PaletteRGB(AIndex: Byte; out R, G, B: Byte)` exists once, in `src/tui/core`.
+- [x] A screen (cells + attributes) rasterizes to an RGB image.
+- [x] The image is written as a PNG by `fcl-image` — `TFPWriterPNG`, no external process.
+- [x] Glyphs come from a bundled table, not the OS font.
+- [x] Braille (U+2800–28FF) is computed from its bitmask, not stored.
+- [x] Box drawing (U+2500–257F) is drawn from line primitives.
+- [x] A glyph the renderer cannot draw becomes a visible placeholder, never a blank cell.
+- [x] Rendering the same screen twice produces identical bytes.
 
 ### Non-Functional
 
@@ -72,7 +72,11 @@ const
   pair. A 2x4 grid; set the dot pixels for each set bit. No data.
 - **Box drawing** — a `│` is a vertical line, `╭` is a quarter arc. Drawn as
   rectangles (and a short arc or a chamfer) in the cell's foreground.
-- **Blocks** — `░▒▓█` are fills at 25/50/75/100% and `▀▄` are halves: rectangles.
+- **Blocks** — the whole block range, each drawn as its own rectangle: `▀▁▂▃▄▅▆▇`
+  (upper/lower halves and eighths), `█▉▊▋▌▍▎▏` (full and left eighths),
+  `▐▔▕` (right half, upper eighth, right eighth). The three shades `░▒▓` are an
+  ordered 4x4 Bayer dither at 25/50/75% coverage. An unhandled block draws a
+  placeholder, never a full cell.
 
 ### Colour and attributes
 
@@ -153,7 +157,7 @@ draws the glyph in the foreground colour.
 
 - A cell with an empty `Ch` draws only its background (a blank is a space, not
   a missing glyph).
-- A code point with no glyph → `gkPlaceholder`: a visible box or `?`, never a
+- A code point with no glyph → `DrawPlaceholder`: a visible box outline, never a
   blank cell.
 - `ACellW`, `ACellH` must be at least the bitmap's size, or the glyph is
   clipped rather than corrupted.
@@ -162,24 +166,31 @@ draws the glyph in the foreground colour.
 
 ### Unit Tests
 
-- [ ] `PaletteRGB` — the 16 base colours, a cube entry, a greyscale entry.
-- [ ] Braille — all 256 masks: bit set → pixel lit; bit clear → not.
-- [ ] Box drawing — the 17 chars used by the surface produce the right edges.
-- [ ] Blocks — `░▒▓█` densities; `▀▄` halves.
-- [ ] A missing code point → placeholder, not a blank cell.
-- [ ] `sfScreenBg` resolves to `Theme.Bg`.
-- [ ] Determinism: render twice, compare bytes.
+- [x] `PaletteRGB` — the 16 base colours, a cube entry, a greyscale entry.
+      (`TestPaletteRGB`)
+- [x] Braille — all 256 masks: bit set → pixel lit; bit clear → not.
+      (`TestBrailleAllMasks`, `TestBrailleIsABitmask`)
+- [x] Box drawing — the 17 chars used by the surface produce the right edges.
+      (`TestBoxDrawingDraws`)
+- [x] Blocks — the whole range: halves, eighths, the three shade densities.
+      (`TestBlocksDraw`)
+- [x] A missing code point → placeholder, not a blank cell.
+      (`TestAnUnknownGlyphIsAVisiblePlaceholder`)
+- [x] `sfScreenBg` resolves to `Theme.Bg`.
+      (`TestScreenBgResolvesToTheThemeBackground`)
+- [x] Determinism: render twice, compare bytes.
+      (`TestTwoRendersAreIdentical`)
 
 ### Integration Tests
 
-- [ ] A named screen rasterizes and the PNG has the expected dimensions
+- [x] A named screen rasterizes and the PNG has the expected dimensions
       (`AW*CellW` x `AH*CellH`).
-- [ ] `make shots` produces a PNG without any external tool on `PATH`.
+- [x] `make shots` produces a PNG without any external tool on `PATH`.
 
 ### Leak / Isolation
 
-- [ ] `make test-leak` clean: images and glyph buffers freed.
-- [ ] `tui-standalone` still builds — `src/tui/core` gains no font.
+- [x] `make test-leak` clean: images and glyph buffers freed.
+- [x] `tui-standalone` still builds — `src/tui/core` gains no font.
 
 ## Performance Targets
 
@@ -194,14 +205,14 @@ None beyond the existing tool: it writes a file to a path the operator names.
 
 ### Functional
 
-- [ ] A PNG is produced with no OS rasterizer.
-- [ ] Braille, box drawing and ASCII all draw.
-- [ ] `make check` green, isolation gates green.
+- [x] A PNG is produced with no OS rasterizer.
+- [x] Braille, box drawing and ASCII all draw.
+- [x] `make check` green, isolation gates green.
 
 ### Quality
 
-- [ ] Determinism asserted, not assumed.
-- [ ] The palette has one implementation, in `src/tui/core`.
+- [x] Determinism asserted, not assumed.
+- [x] The palette has one implementation, in `src/tui/core`.
 
 ## Future Considerations
 

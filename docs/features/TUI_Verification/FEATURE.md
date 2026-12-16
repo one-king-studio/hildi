@@ -64,25 +64,27 @@ a rasterizer) may be bundled with it**.
 
 ### Functional Requirements
 
-- [ ] `tui-shots` can emit a PNG directly, with no external process.
-- [ ] The glyphs it draws come from a bundled table, not the OS font stack.
-- [ ] Braille (U+2800–28FF) is drawn procedurally — it is a bitmask, not data.
-- [ ] Box drawing (U+2500–257F) and blocks (U+2580–259F) are drawn as
+- [x] `tui-shots` can emit a PNG directly, with no external process.
+- [x] The glyphs it draws come from a bundled table, not the OS font stack.
+- [x] Braille (U+2800–28FF) is drawn procedurally — it is a bitmask, not data.
+- [x] Box drawing (U+2500–257F) and blocks (U+2580–259F) are drawn as
       line/rect primitives.
-- [ ] ASCII is drawn from a bundled bitmap table.
-- [ ] The remaining glyphs (the 18 "other" — bullets, arrows, chevrons, ticks)
+- [x] ASCII is drawn from a bundled bitmap table.
+- [x] The remaining glyphs (the 18 "other" — bullets, arrows, chevrons, ticks)
       are drawn, or degrade to a visible placeholder that says so.
-- [ ] A screenshot of the same screen twice is byte-identical.
-- [ ] The SVG path is unchanged and still works.
+- [x] A screenshot of the same screen twice is byte-identical.
+- [x] The SVG path is unchanged and still works.
 
 ### Non-Functional Requirements
 
-- [ ] No new third-party dependency. No `libfreetype`, no image library beyond
+- [x] No new third-party dependency. No `libfreetype`, no image library beyond
       `fcl-image` (already linked).
-- [ ] macOS and Linux, from source.
-- [ ] The font data lives with the **tool**, not in `src/tui/` — the library
+- [ ] macOS and Linux, from source. **Not yet verified on Linux** — the
+      rasterizer has no platform conditionals and only uses `fcl-image`, so it
+      should build, but no Linux build has been run.
+- [x] The font data lives with the **tool**, not in `src/tui/` — the library
       must not grow a font dependency for a writer it does not need.
-- [ ] `make check` green, including the isolation gates.
+- [x] `make check` green, including the isolation gates.
 
 ## Success Metrics
 
