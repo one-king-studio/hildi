@@ -40,6 +40,7 @@ uses
   TUIBase, TUIInput,
   TUISurface, TUIWidget,
   TUITheme, TUICompact,
+  TUIWidgetsModal,
   HildiApproval;
 
 type
@@ -53,10 +54,9 @@ type
   end;
   TScriptRowArray = array of TScriptRow;
 
-  TApprovalModal = class(TWidget)
+  TApprovalModal = class(TModal)
   private
     FAsk: TApprovalAsk;
-    FTheme: TTheme;
     FSelected: Integer;
     FScope: TApprovalScope;
     FAnswered: Boolean;
@@ -95,11 +95,12 @@ type
       Only the content changes - the plane, its position and its size do not. }
     procedure ShowAsk(const AAsk: TApprovalAsk);
     function Measure(const AAvail: TSize): TSize; override;
-    procedure Render(const S: ISurface); override;
     function HandleEvent(const E: TInputEvent): Boolean; override;
-
+  protected
+    { Rows only: TModal owns the frame, the title and the fixed CTA footer. }
+    procedure RenderContent(const S: ISurface); override;
+  public
     property Ask: TApprovalAsk read FAsk;
-    property Theme: TTheme read FTheme write FTheme;
     { The option the arrow is on; accepting is a separate action. }
     property Selected: Integer read FSelected;
     property Answered: Boolean read FAnswered;
@@ -316,8 +317,14 @@ end;
 
 function TApprovalModal.ScriptBandRows: Integer;
 begin
-  Result := Length(FScriptRows);
-  if Result > MaxScriptRows then
+  { A FIXED band whenever there is a script. It used to be the script's own
+    row count, capped at MaxScriptRows - so the dialog changed height as asks
+    with commands of different lengths arrived, and the box jumped on screen.
+    Wordwrap (LayoutScript) and the scroll window (PageUp/PageDown, the wheel)
+    carry the content. }
+  if FAsk.Script = '' then
+    Result := 0
+  else
     Result := MaxScriptRows;
 end;
 
@@ -506,13 +513,16 @@ end;
 constructor TApprovalModal.Create(const AAsk: TApprovalAsk;
   const ATheme: TTheme);
 begin
-  inherited Create;
+  { No content widget: this dialog paints its own rows, so it wants TModal's
+    frame, title and fixed CTA footer, not a container. }
+  inherited Create(ATheme, nil, False);
   FAsk := AAsk;
-  FTheme := ATheme;
   FSelected := 0;
   FScope := asWorkspace;
   FAnswered := False;
   FHover := HoverNone;
+  SetTitle('Approval needed');
+  SetFooter('enter accept   esc deny');
 end;
 
 procedure TApprovalModal.ShowAsk(const AAsk: TApprovalAsk);
@@ -674,7 +684,7 @@ begin
   Result.H := H0;
 end;
 
-procedure TApprovalModal.Render(const S: ISurface);
+procedure TApprovalModal.RenderContent(const S: ISurface);
 var
   L, R, T, B, N, I, X, Row, InnerL, InnerR, Option0: Integer;
   D, Col, RowIdx: Integer;
@@ -706,39 +716,23 @@ begin
   N := Length(FAsk.Options);
   L := FBounds.X;
   R := FBounds.X + FBounds.W - 1;
-  T := FBounds.Y;
-  B := FBounds.Y + FBounds.H - 1;
+  { TModal drew the frame, the title and the fixed CTA footer. This paints the
+    content rows inside it: InnerRect starts below the title border and ends
+    above the footer's divider. }
+  T := InnerRect.Y;
+  { B is EXCLUSIVE: the row checks below are `Row < B`. Setting it to the last
+    content row clipped that row, and the scope line went missing. }
+  B := T + InnerRect.H;
   InnerL := L + 1;
   InnerR := R - 1;
 
-  Bg := OnBg(FTheme.Text, FTheme.RaisedBg);
-  BorderAttr := OnBg(FTheme.Border, FTheme.RaisedBg);
-  MutedAttr := OnBg(FTheme.Muted, FTheme.RaisedBg);
-  ActiveAttr := OnBg(FTheme.AccentSoft, FTheme.RaisedBg);
-  NormalAttr := OnBg(FTheme.Text, FTheme.RaisedBg);
+  MutedAttr := OnBg(Theme.Muted, Theme.RaisedBg);
+  ActiveAttr := OnBg(Theme.AccentSoft, Theme.RaisedBg);
+  NormalAttr := OnBg(Theme.Text, Theme.RaisedBg);
   { The reason is the second thing the eye should land on, so bold; the working
     directory is a warning-level fact, so it uses the accent colour. }
-  ReasonAttr := OnBg(WithStyle(FTheme.Text, [sfBold]), FTheme.RaisedBg);
-  WdAttr := OnBg(FTheme.AccentSoft, FTheme.RaisedBg);
-
-  S.FillRect(FBounds, Bg);
-
-  { Rounded top with the title, a heavy bottom edge, and side borders. }
-  PutCh(S, L, T, '╭', BorderAttr);
-  PutCh(S, R, T, '╮', BorderAttr);
-  PutCh(S, L, B, '╰', BorderAttr);
-  PutCh(S, R, B, '╯', BorderAttr);
-  for X := L + 1 to R - 1 do
-  begin
-    PutCh(S, X, T, '─', BorderAttr);
-    PutCh(S, X, B, '═', BorderAttr);
-  end;
-  for X := T + 1 to B - 1 do
-  begin
-    PutCh(S, L, X, '│', BorderAttr);
-    PutCh(S, R, X, '│', BorderAttr);
-  end;
-  Text(L + 2, T, ' Approval needed ', OnBg(FTheme.Title, FTheme.RaisedBg));
+  ReasonAttr := OnBg(WithStyle(Theme.Text, [sfBold]), Theme.RaisedBg);
+  WdAttr := OnBg(Theme.AccentSoft, Theme.RaisedBg);
 
   ContentWidths(FBounds.W, ReasonW, DetailW);
   ReasonLines := WrapPlain(CompactLines(UnicodeString(FAsk.Reason),
@@ -752,7 +746,7 @@ begin
     single most important fact about the ask. }
   if FAsk.WorkDir <> '' then
   begin
-    Row := T + 1;
+    Row := T;
     if Row < B then
     begin
       Text(InnerL + 1, Row, 'wdir: ', MutedAttr);
@@ -761,7 +755,7 @@ begin
     end;
   end
   else
-    Row := T + 1;
+    Row := T;
 
   { Reason beneath the title: a muted label, the reason text bolded, with padding
     on each side so it reads as a distinct block rather than running into the
@@ -789,8 +783,8 @@ begin
   Inc(Row);
   if Row < B then
   begin
-    DetailAttr := OnBg(FTheme.Text, FTheme.SunkenBg);
-    DimAttr := OnBg(WithStyle(FTheme.Text, [sfDim]), FTheme.SunkenBg);
+    DetailAttr := OnBg(Theme.Text, Theme.SunkenBg);
+    DimAttr := OnBg(WithStyle(Theme.Text, [sfDim]), Theme.SunkenBg);
     if ShowSummary then
       for I := 0 to High(DetailLines) do
       begin
@@ -803,7 +797,7 @@ begin
     if FAsk.Script <> '' then
     begin
       EnsureLayout(DetailW);
-      FocusAttr := OnBg(WithStyle(FTheme.Text, [sfBold]), FTheme.SunkenBg);
+      FocusAttr := OnBg(WithStyle(Theme.Text, [sfBold]), Theme.SunkenBg);
       D := ScriptBandRows;
       for I := 0 to D - 1 do
       begin
@@ -870,31 +864,6 @@ begin
     Text(RightCol(ScopeKeys), Row, ScopeKeys, MutedAttr);
   end;
 
-  { Separator. }
-  Row := Option0 + N + 2;
-  if Row < B then
-  begin
-    PutCh(S, L, Row, '├', BorderAttr);
-    PutCh(S, R, Row, '┤', BorderAttr);
-    for X := L + 1 to R - 1 do
-      PutCh(S, X, Row, '─', BorderAttr);
-  end;
-
-  { Footer, right-aligned: keys dimmed, actions normal, brighter on hover. }
-  Row := Option0 + N + 3;
-  if Row < B then
-  begin
-    X := RightCol(FooterKeys);
-    Text(X, Row, 'enter', MutedAttr);
-    Inc(X, StringWidth('enter'));
-    Action(X, Row, ' accept', FHover = HitAccept);
-    Inc(X, StringWidth(' accept'));
-    Text(X, Row, '   ', NormalAttr);
-    Inc(X, StringWidth('   '));
-    Text(X, Row, 'esc', MutedAttr);
-    Inc(X, StringWidth('esc'));
-    Action(X, Row, ' deny', FHover = HitDeny);
-  end;
 end;
 
 procedure TApprovalModal.Choose(AIndex: Integer);

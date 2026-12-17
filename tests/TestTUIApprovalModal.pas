@@ -321,11 +321,12 @@ begin
   try
     Modal.Arrange(Rc(40, MeasuredHeight(Modal)));
     Modal.Render(Surface);
-    { The footer ends two columns short of the border at column 39. }
+    { The footer is TModal's now: ModalFooterPad keeps ONE column clear of the
+      border at column 39 (the dialog's own RightPad used to keep two). The last
+      action character is 'y' of 'deny'. }
     AssertEquals('last action character', 'y',
-      string(Surface.CellAt(36, 10).Ch));
-    AssertEquals('one column clear', '', Surface.CellAt(37, 10).Ch);
-    AssertEquals('two columns clear', '', Surface.CellAt(38, 10).Ch);
+      string(Surface.CellAt(37, 10).Ch));
+    AssertEquals('one column clear', '', Surface.CellAt(38, 10).Ch);
   finally
     Modal.Free;
     Surface.Free;
