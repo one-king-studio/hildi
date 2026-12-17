@@ -645,6 +645,10 @@ begin
     Opacity := ' opacity="0.55"'
   else
     Opacity := '';
+  { BOLD is a real style flag on the cell - the reason text and the focus span
+    use it - and the SVG was drawing everything at one weight. }
+  if sfBold in AAttr.Style then
+    Opacity := Opacity + ' font-weight="bold"';
   AOut.Add('<rect x="' + IntToStr(AStartX * CellW) + '" y="' +
     IntToStr(ARow * CellH) + '" width="' + IntToStr(Length(ARun) * CellW) +
     '" height="' + IntToStr(CellH) + '" fill="' + Col(UseBg) + '"/>');

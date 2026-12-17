@@ -147,6 +147,9 @@ const
     itself so nothing sits against a border - the frame's inner rect reaches
     the border column, the way a scroll container wants it. }
   BodyPadX = 2;
+  { A blank row between the top border and the reason: the first thing the
+    operator reads should not be glued to the frame. }
+  BodyTopGap = 1;
   { One column of inset inside the sunken band, each side. }
   BandPad = 1;
   { The band's maximum height. It resizes to the script up to this, then
@@ -666,7 +669,7 @@ begin
       blank
       scope }
   AWdirRow := -1;
-  ABandTop := AReasonRows + 1;
+  ABandTop := BodyTopGap + AReasonRows + 1;
   if FAsk.WorkDir <> '' then
   begin
     AWdirRow := ABandTop;
@@ -867,14 +870,14 @@ begin
       broken dialog rather than "the model gave no reason". }
     if FAsk.Reason = '' then
     begin
-      Y := BodyTop - FBodyScroll;
+      Y := BodyTop + BodyTopGap - FBodyScroll;
       if (Y >= BodyTop) and (Y < BodyBottom) then
         Text(ContentL, Y, '—', MutedAttr);
     end
     else
       for I := 0 to High(ReasonLines) do
       begin
-        Y := BodyTop + I - FBodyScroll;
+        Y := BodyTop + BodyTopGap + I - FBodyScroll;
         if Y >= BodyBottom then
           Break;
         if Y >= BodyTop then

@@ -192,9 +192,9 @@ begin
     Modal.Arrange(Rc(40, MeasuredHeight(Modal)));
     Modal.Render(Surface);
     AssertTrue('summary in the details band',
-      Pos('rm -rf build/', Surface.RowText(3, 0, 40)) > 0);
-    AssertTrue('option 1 shown', Pos('Option 1', Surface.RowText(5, 0, 40)) > 0);
-    AssertTrue('option 2 shown', Pos('Option 2', Surface.RowText(6, 0, 40)) > 0);
+      Pos('rm -rf build/', Surface.RowText(4, 0, 40)) > 0);
+    AssertTrue('option 1 shown', Pos('Option 1', Surface.RowText(6, 0, 40)) > 0);
+    AssertTrue('option 2 shown', Pos('Option 2', Surface.RowText(7, 0, 40)) > 0);
   finally
     Modal.Free;
     Surface.Free;
@@ -216,7 +216,7 @@ begin
     AssertTrue('rounded top-left (U+256D)',
       Ord(Surface.CellAt(0, 0).Ch[1]) = $256D);
     AssertTrue('heavy bottom edge (U+2550)',
-      Ord(Surface.CellAt(10, 11).Ch[1]) = $2550);
+      Ord(Surface.CellAt(10, 12).Ch[1]) = $2550);
   finally
     Modal.Free;
     Surface.Free;
@@ -253,12 +253,12 @@ begin
     { Option 2 (row 6) is unselected and normal. The caption starts at column
       5 now: the body is padded BodyPadX=2 and "-> " sits in front of it. }
     AssertEquals('unselected is normal', DarkTheme.Text.Fg,
-      Surface.CellAt(5, 6).Attr.Fg);
+      Surface.CellAt(5, 7).Attr.Fg);
 
-    AssertTrue('hover handled', Modal.HandleEvent(Mouse(5, 6, mbNone)));
+    AssertTrue('hover handled', Modal.HandleEvent(Mouse(5, 7, mbNone)));
     Modal.Render(Surface);
     AssertEquals('hovered option brightens', DarkTheme.AccentSoft.Fg,
-      Surface.CellAt(5, 6).Attr.Fg);
+      Surface.CellAt(5, 7).Attr.Fg);
   finally
     Modal.Free;
     Surface.Free;
@@ -274,7 +274,7 @@ begin
     Modal.Arrange(Rc(40, MeasuredHeight(Modal)));
     Modal.OnChoose := FRecorder.OnChoose;
     { Row 6 is the second option. }
-    AssertTrue('click handled', Modal.HandleEvent(Mouse(6, 6, mbLeft)));
+    AssertTrue('click handled', Modal.HandleEvent(Mouse(6, 7, mbLeft)));
     AssertEquals('clicked option selected', 1, Modal.Selected);
     AssertEquals('clicking does not accept', 0, FRecorder.Count);
     AssertFalse('not answered', Modal.Answered);
@@ -292,7 +292,7 @@ begin
     Modal.Arrange(Rc(40, MeasuredHeight(Modal)));
     Modal.OnChoose := FRecorder.OnChoose;
     { The footer is row 10: accept spans columns 14..25, deny 29..36. }
-    AssertTrue('accept click', Modal.HandleEvent(Mouse(18, 10, mbLeft)));
+    AssertTrue('accept click', Modal.HandleEvent(Mouse(18, 11, mbLeft)));
     AssertEquals('accepted', 1, FRecorder.Count);
     AssertTrue('allowed', FRecorder.Last.Allowed);
   finally
@@ -304,7 +304,7 @@ begin
   try
     Modal.Arrange(Rc(40, MeasuredHeight(Modal)));
     Modal.OnChoose := FRecorder.OnChoose;
-    AssertTrue('deny click', Modal.HandleEvent(Mouse(32, 10, mbLeft)));
+    AssertTrue('deny click', Modal.HandleEvent(Mouse(32, 11, mbLeft)));
     AssertEquals('denied', 1, FRecorder.Count);
     AssertFalse('denied', FRecorder.Last.Allowed);
   finally
@@ -326,8 +326,8 @@ begin
       border at column 39 (the dialog's own RightPad used to keep two). The last
       action character is 'y' of 'deny'. }
     AssertEquals('last action character', 'y',
-      string(Surface.CellAt(37, 10).Ch));
-    AssertEquals('one column clear', '', Surface.CellAt(38, 10).Ch);
+      string(Surface.CellAt(37, 11).Ch));
+    AssertEquals('one column clear', '', Surface.CellAt(38, 11).Ch);
   finally
     Modal.Free;
     Surface.Free;
@@ -345,18 +345,18 @@ begin
     Modal.Arrange(Rc(40, MeasuredHeight(Modal)));
     Modal.Render(Surface);
     AssertTrue('selected has an arrow',
-      Pos('→ Option 1', Surface.RowText(5, 0, 40)) > 0);
+      Pos('→ Option 1', Surface.RowText(6, 0, 40)) > 0);
     AssertTrue('unselected has a bullet',
-      Pos('◦ Option 2', Surface.RowText(6, 0, 40)) > 0);
+      Pos('◦ Option 2', Surface.RowText(7, 0, 40)) > 0);
     AssertEquals('selected text uses the soft accent', DarkTheme.AccentSoft.Fg,
-      Surface.CellAt(5, 5).Attr.Fg);
+      Surface.CellAt(5, 6).Attr.Fg);
 
     Modal.HandleEvent(Key(kkDown));
     Modal.Render(Surface);
     AssertTrue('arrow moved',
-      Pos('→ Option 2', Surface.RowText(6, 0, 40)) > 0);
+      Pos('→ Option 2', Surface.RowText(7, 0, 40)) > 0);
     AssertTrue('the first is now a bullet',
-      Pos('◦ Option 1', Surface.RowText(5, 0, 40)) > 0);
+      Pos('◦ Option 1', Surface.RowText(6, 0, 40)) > 0);
   finally
     Modal.Free;
     Surface.Free;
@@ -376,12 +376,12 @@ begin
     { The box is 40 wide and right-aligned keys keep two columns clear of the
       border at 39, so the option key is at 36 and the scope keys start at 26. }
     AssertEquals('option key right aligned', '1',
-      string(Surface.CellAt(36, 5).Ch));
+      string(Surface.CellAt(36, 6).Ch));
     AssertTrue('option key is dim',
-      sfDim in Surface.CellAt(36, 5).Attr.Style);
+      sfDim in Surface.CellAt(36, 6).Attr.Style);
     AssertTrue('scope keys are right aligned and dim',
-      (Surface.CellAt(26, 8).Ch = 't') and
-      (sfDim in Surface.CellAt(26, 8).Attr.Style));
+      (Surface.CellAt(26, 9).Ch = 't') and
+      (sfDim in Surface.CellAt(26, 9).Attr.Style));
   finally
     Modal.Free;
     Surface.Free;
@@ -399,11 +399,11 @@ begin
     Modal.Arrange(Rc(40, MeasuredHeight(Modal)));
     Modal.Render(Surface);
     AssertTrue('scope line',
-      Pos('scope: workspace', Surface.RowText(8, 0, 40)) > 0);
+      Pos('scope: workspace', Surface.RowText(9, 0, 40)) > 0);
     AssertTrue('scope keys',
-      Pos('tab / g w s', Surface.RowText(8, 0, 40)) > 0);
-    AssertTrue('footer accept', Pos('enter accept', Surface.RowText(10, 0, 40)) > 0);
-    AssertTrue('footer deny', Pos('esc deny', Surface.RowText(10, 0, 40)) > 0);
+      Pos('tab / g w s', Surface.RowText(9, 0, 40)) > 0);
+    AssertTrue('footer accept', Pos('enter accept', Surface.RowText(11, 0, 40)) > 0);
+    AssertTrue('footer deny', Pos('esc deny', Surface.RowText(11, 0, 40)) > 0);
   finally
     Modal.Free;
     Surface.Free;
@@ -421,10 +421,10 @@ begin
     Modal.Arrange(Rc(40, MeasuredHeight(Modal)));
     Modal.Render(Surface);
     AssertEquals('details band on the sunken background',
-      DarkTheme.SunkenBg, Surface.CellAt(5, 3).Attr.Bg);
+      DarkTheme.SunkenBg, Surface.CellAt(5, 4).Attr.Bg);
     { The modal is drawn after the dim, so its own cells are not dimmed. }
     AssertFalse('the modal is not dimmed',
-      sfDim in Surface.CellAt(5, 3).Attr.Style);
+      sfDim in Surface.CellAt(5, 4).Attr.Style);
   finally
     Modal.Free;
     Surface.Free;
@@ -458,7 +458,7 @@ begin
   try
     Modal.Arrange(Rc(60, MeasuredHeight(Modal)));
     Modal.Render(Surface);
-    Row := Surface.RowText(3, 0, 60);
+    Row := Surface.RowText(4, 0, 60);
     { The whole command, not just the segment. }
     AssertTrue('the script is shown',
       Pos(UnicodeString('echo hi; rm -rf build/'), Row) > 0);
@@ -473,7 +473,7 @@ begin
     ColE := -1;
     for X := 0 to 59 do
     begin
-      Ch := Surface.CellAt(X, 3).Ch;
+      Ch := Surface.CellAt(X, 4).Ch;
       if (ColE < 0) and (Ch = 'e') then
         ColE := X;
       if (ColR < 0) and (Ch = 'r') then
@@ -481,17 +481,17 @@ begin
     end;
     AssertTrue('found the focus text', ColR > 0);
     AssertTrue('focus start is bold',
-      sfBold in Surface.CellAt(ColR, 3).Attr.Style);
+      sfBold in Surface.CellAt(ColR, 4).Attr.Style);
     AssertFalse('the focus is not dimmed',
-      sfDim in Surface.CellAt(ColR, 3).Attr.Style);
+      sfDim in Surface.CellAt(ColR, 4).Attr.Style);
     AssertTrue('found the leading text', ColE > 0);
     AssertFalse('text before the focus is not bold',
-      sfBold in Surface.CellAt(ColE, 3).Attr.Style);
+      sfBold in Surface.CellAt(ColE, 4).Attr.Style);
     AssertTrue('text before the focus is dimmed',
-      sfDim in Surface.CellAt(ColE, 3).Attr.Style);
+      sfDim in Surface.CellAt(ColE, 4).Attr.Style);
     { Rendition only: the focus keeps the band's foreground, no accent colour. }
     AssertEquals('no colour on the focus',
-      Surface.CellAt(ColE, 3).Attr.Fg, Surface.CellAt(ColR, 3).Attr.Fg);
+      Surface.CellAt(ColE, 4).Attr.Fg, Surface.CellAt(ColR, 4).Attr.Fg);
   finally
     Modal.Free;
     Surface.Free;
@@ -515,12 +515,12 @@ begin
     Modal.Arrange(Rc(60, MeasuredHeight(Modal)));
     Modal.Render(Surface);
     AssertTrue('the effect', Pos(UnicodeString('read sub/a.txt'),
-      Surface.RowText(3, 0, 60)) > 0);
+      Surface.RowText(4, 0, 60)) > 0);
     { The effect line is the key information, so it is not dimmed. }
     AssertFalse('the effect is not dimmed',
-      sfDim in Surface.CellAt(3, 3).Attr.Style);
+      sfDim in Surface.CellAt(3, 4).Attr.Style);
     AssertTrue('the command', Pos(UnicodeString('cd sub; cat a.txt'),
-      Surface.RowText(4, 0, 60)) > 0);
+      Surface.RowText(5, 0, 60)) > 0);
   finally
     Modal.Free;
     Surface.Free;
@@ -552,7 +552,7 @@ begin
     AssertTrue('the focus is visible', Found);
     AssertTrue('scroll offset moved', Modal.Scroll > 0);
     AssertTrue('the head is scrolled away',
-      Pos('cmd0 here', Surface.RowText(3, 0, 60)) = 0);
+      Pos('cmd0 here', Surface.RowText(4, 0, 60)) = 0);
   finally
     Modal.Free;
     Surface.Free;
@@ -605,9 +605,9 @@ begin
     { NO 'reason: ' label any more: the reason IS the first line of the body,
       so the first readable thing is why the operator is being asked. }
     AssertTrue('reason text is the first line',
-      Pos('free the build dir', Surface.RowText(1, 0, 40)) > 0);
+      Pos('free the build dir', Surface.RowText(2, 0, 40)) > 0);
     AssertTrue('and there is no label in front of it',
-      Pos('reason:', Surface.RowText(1, 0, 40)) = 0);
+      Pos('reason:', Surface.RowText(2, 0, 40)) = 0);
   finally
     Modal.Free;
     Surface.Free;
@@ -625,7 +625,7 @@ begin
     Modal.Arrange(Rc(40, MeasuredHeight(Modal)));
     Modal.Render(Surface);
     AssertTrue('placeholder on the first line',
-      Pos('—', Surface.RowText(1, 0, 40)) > 0);
+      Pos('—', Surface.RowText(2, 0, 40)) > 0);
   finally
     Modal.Free;
     Surface.Free;
@@ -648,12 +648,12 @@ begin
     { No 'reason: ' label any more, so the reason wraps at the FULL body width
       and 'ffff' fits on the first line. }
     AssertTrue('first reason line',
-      Pos('aaaa bbbb cccc dddd eeee ffff', Surface.RowText(1, 0, 40)) > 0);
+      Pos('aaaa bbbb cccc dddd eeee ffff', Surface.RowText(2, 0, 40)) > 0);
     AssertTrue('second reason line',
-      Pos('gggg hhhh iiii jjjj', Surface.RowText(2, 0, 40)) > 0);
+      Pos('gggg hhhh iiii jjjj', Surface.RowText(3, 0, 40)) > 0);
     { Two reason rows push the options down. }
     AssertTrue('options below the reason',
-      Pos('Option 1', Surface.RowText(6, 0, 40)) > 0);
+      Pos('Option 1', Surface.RowText(7, 0, 40)) > 0);
   finally
     Modal.Free;
     Surface.Free;
@@ -674,12 +674,12 @@ begin
     Modal.Arrange(Rc(40, MeasuredHeight(Modal)));
     Modal.Render(Surface);
     AssertTrue('first detail line',
-      Pos('aaaa bbbb cccc dddd eeee', Surface.RowText(3, 0, 40)) > 0);
+      Pos('aaaa bbbb cccc dddd eeee', Surface.RowText(4, 0, 40)) > 0);
     AssertTrue('wrapped detail line',
-      Pos('hhhh iiii jjjj', Surface.RowText(4, 0, 40)) > 0);
+      Pos('hhhh iiii jjjj', Surface.RowText(5, 0, 40)) > 0);
     { Two detail rows: the first option is at row 6. }
     AssertTrue('options below the details',
-      Pos('Option 1', Surface.RowText(6, 0, 40)) > 0);
+      Pos('Option 1', Surface.RowText(7, 0, 40)) > 0);
   finally
     Modal.Free;
     Surface.Free;
@@ -708,14 +708,14 @@ begin
   try
     Modal.Arrange(Rc(40, MeasuredHeight(Modal)));
     Modal.Render(Surface);
-    AssertTrue('first kept line', Pos('d1', Surface.RowText(3, 0, 40)) > 0);
-    AssertTrue('second kept line', Pos('d2', Surface.RowText(4, 0, 40)) > 0);
-    AssertTrue('ellipsis', Pos('...', Surface.RowText(5, 0, 40)) > 0);
-    AssertTrue('first tail line', Pos('d10', Surface.RowText(6, 0, 40)) > 0);
-    AssertTrue('last tail line', Pos('d12', Surface.RowText(8, 0, 40)) > 0);
+    AssertTrue('first kept line', Pos('d1', Surface.RowText(4, 0, 40)) > 0);
+    AssertTrue('second kept line', Pos('d2', Surface.RowText(5, 0, 40)) > 0);
+    AssertTrue('ellipsis', Pos('...', Surface.RowText(6, 0, 40)) > 0);
+    AssertTrue('first tail line', Pos('d10', Surface.RowText(7, 0, 40)) > 0);
+    AssertTrue('last tail line', Pos('d12', Surface.RowText(9, 0, 40)) > 0);
     { Six detail rows: the first option is at row 10. }
     AssertTrue('options below the details',
-      Pos('Option 1', Surface.RowText(10, 0, 40)) > 0);
+      Pos('Option 1', Surface.RowText(11, 0, 40)) > 0);
   finally
     Modal.Free;
     Surface.Free;

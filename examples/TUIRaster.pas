@@ -36,7 +36,7 @@ type
     FImg: TFPMemoryImage;
     procedure FillRectPx(AX, AY, AW, AH: Integer; AR, AG, AB: Byte);
     procedure DrawGlyphBits(AX, AY: Integer; const ABits: array of Byte;
-      AR, AG, AB: Byte);
+      AR, AG, AB: Byte; ABold: Boolean);
     procedure DrawBraille(AX, AY: Integer; AMask: Byte; AR, AG, AB: Byte);
     procedure DrawBox(AX, AY: Integer; ACode: Cardinal; AR, AG, AB: Byte);
     procedure DrawBlock(AX, AY: Integer; ACode: Cardinal; AR, AG, AB: Byte);
@@ -99,7 +99,7 @@ begin
 end;
 
 procedure TRasterizer.DrawGlyphBits(AX, AY: Integer; const ABits: array of Byte;
-  AR, AG, AB: Byte);
+  AR, AG, AB: Byte; ABold: Boolean);
 var
   GX, GY, PX, PY, PW, PH: Integer;
 begin
@@ -121,6 +121,10 @@ begin
         PX := AX + GX * PW;
         PY := AY + GY * PH;
         FillRectPx(PX, PY, PW, PH, AR, AG, AB);
+        { BOLD: the bitmap font has one weight, so a bold cell is a second
+          strike one pixel to the right - the classic double-strike. }
+        if ABold then
+          FillRectPx(PX + 1, PY, 1, PH, AR, AG, AB);
       end;
   end;
 end;
@@ -501,7 +505,8 @@ begin
       if CP < 128 then
       begin
         if (CP >= 32) and (CP <= 126) then
-          DrawGlyphBits(X * FCellW, Y * FCellH, AsciiGlyphs[CP], FgR, FgG, FgB)
+          DrawGlyphBits(X * FCellW, Y * FCellH, AsciiGlyphs[CP], FgR, FgG, FgB,
+            sfBold in Cell.Attr.Style)
         else
           DrawPlaceholder(X * FCellW, Y * FCellH, FgR, FgG, FgB);
       end
