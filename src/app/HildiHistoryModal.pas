@@ -21,7 +21,8 @@ uses
   Classes, SysUtils,
   TUIBase, TUIInput,
   TUISurface, TUIWidget,
-  TUITheme, TUIGrapheme;
+  TUITheme, TUIGrapheme,
+  TUIWidgetsModal;
 
 type
   { One turn as the dialog shows it. Resolved by the host from the turn record
@@ -55,13 +56,13 @@ type
 
   THistoryChooseEvent = procedure(const ATurnId: Int64) of object;
 
-  THistoryModal = class(TWidget)
+  THistoryModal = class(TModal)
   private
-    FTheme: TTheme;
     FRows: THistoryRowArray;
     FSelected: Integer;
     FIntent: THistoryIntent;
     FOnChoose: THistoryChooseEvent;
+    procedure SetIntent(AValue: THistoryIntent);
     function VisibleRows: Integer;
     function SelectedRow: THistoryRow;
     procedure MoveSelection(ADelta: Integer);
@@ -77,30 +78,40 @@ type
     constructor Create(const ATheme: TTheme);
     { Replace the row set (already resolved). Newest first, as given. }
     procedure SetRows(const ARows: THistoryRowArray);
-    property Intent: THistoryIntent read FIntent write FIntent;
+    property Intent: THistoryIntent read FIntent write SetIntent;
     { The turn the operator activated, or 0. }
     function SelectedTurnId: Int64;
     property OnChoose: THistoryChooseEvent read FOnChoose write FOnChoose;
     function Measure(const AAvail: TSize): TSize; override;
-    procedure Render(const S: ISurface); override;
     function HandleEvent(const E: TInputEvent): Boolean; override;
+  protected
+    { Rows only: TModal owns the frame, the title and the fixed CTA footer. }
+    procedure RenderContent(const S: ISurface); override;
   end;
 
 const
   HistoryMinWidth = 56;
   { Inline padding inside the frame, so a row never touches the border. }
   HistoryRowPad = 2;
-  { Borders (2) + title + footer. }
-  HistoryChromeRows = 4;
 
 implementation
 
 constructor THistoryModal.Create(const ATheme: TTheme);
 begin
-  inherited Create;
-  FTheme := ATheme;
+  { No content widget: this dialog paints its own rows, so it wants TModal's
+    frame, title and fixed CTA footer, not a container. }
+  inherited Create(ATheme, nil, False);
   FSelected := 0;
   FIntent := hiUndo;
+  SetTitle('History');
+  SetFooter('enter ' + IntentVerb + '   esc close');
+end;
+
+procedure THistoryModal.SetIntent(AValue: THistoryIntent);
+begin
+  FIntent := AValue;
+  { The footer verb names the action, so it follows the intent. }
+  SetFooter('enter ' + IntentVerb + '   esc close');
 end;
 
 procedure THistoryModal.SetRows;
@@ -163,7 +174,9 @@ end;
 
 function THistoryModal.VisibleRows: Integer;
 begin
-  Result := FBounds.H - HistoryChromeRows;
+  { The rows area is TModal's inner rect: inside the border and above the fixed
+    footer, both of which TModal accounts for. }
+  Result := InnerRect.H;
   if Result < 1 then
     Result := 1;
 end;
@@ -213,12 +226,13 @@ end;
 
 function THistoryModal.Measure(const AAvail: TSize): TSize;
 begin
-  Result.W := AAvail.W - 6;
+  { TModal sizes the frame, the title and the fixed footer; this only says how
+    wide the dialog wants to be at least. }
+  Result := inherited Measure(AAvail);
   if Result.W < HistoryMinWidth then
+    Result.W := HistoryMinWidth;
+  if Result.W > AAvail.W then
     Result.W := AAvail.W;
-  Result.H := AAvail.H - 4;
-  if Result.H < HistoryChromeRows + 3 then
-    Result.H := AAvail.H;
 end;
 
 { Fit ALine into AWidth display columns, with an ellipsis when it does not fit.
@@ -238,53 +252,34 @@ begin
   Result := Copy(Result, 1, I) + UnicodeString(WideChar($2026));
 end;
 
-procedure THistoryModal.Render(const S: ISurface);
+procedure THistoryModal.RenderContent(const S: ISurface);
 var
-  L, R, T, B, X, Y, I, Index: Integer;
-  Bg, BorderAttr, TitleAttr, NormalAttr, MutedAttr, SelAttr, DimAttr,
-    OkAttr, UndoneAttr: TAttr;
+  L, R, T, B, Y, I, Index: Integer;
+  NormalAttr, MutedAttr, SelAttr, DimAttr, UndoneAttr: TAttr;
   Row: THistoryRow;
   Line, Stats, Badge, Num: string;
   ULine: UnicodeString;
 begin
-  if (FBounds.W < 12) or (FBounds.H < HistoryChromeRows) then
+  if (FBounds.W < 12) or (FBounds.H < 4) then
     Exit;
-  L := FBounds.X;
-  R := FBounds.X + FBounds.W - 1;
-  T := FBounds.Y;
-  B := FBounds.Y + FBounds.H - 1;
+  { The frame, the title and the CTA footer belong to TModal; this draws the
+    rows inside the frame it drew. InnerRect is that area - inset one column on
+    the left, above the fixed footer. }
+  T := InnerRect.Y;
+  B := T + InnerRect.H - 1;
+  L := InnerRect.X - HistoryRowPad + ModalContentPad;
+  R := L + InnerRect.W + HistoryRowPad - ModalContentPad - 1;
 
-  Bg := OnBg(FTheme.Text, FTheme.RaisedBg);
-  BorderAttr := OnBg(FTheme.Border, FTheme.RaisedBg);
-  TitleAttr := OnBg(FTheme.Title, FTheme.RaisedBg);
-  NormalAttr := OnBg(FTheme.Text, FTheme.RaisedBg);
-  MutedAttr := OnBg(FTheme.Muted, FTheme.RaisedBg);
-  SelAttr := OnBg(FTheme.AccentSoft, FTheme.RaisedBg);
-  DimAttr := OnBg(FTheme.Muted, FTheme.RaisedBg);
-  OkAttr := OnBg(FTheme.Success, FTheme.RaisedBg);
-  UndoneAttr := OnBg(FTheme.Error, FTheme.RaisedBg);
-
-  S.FillRect(FBounds, Bg);
-  PutCh(S, L, T, '╭', BorderAttr);
-  PutCh(S, R, T, '╮', BorderAttr);
-  PutCh(S, L, B, '╰', BorderAttr);
-  PutCh(S, R, B, '╯', BorderAttr);
-  for X := L + 1 to R - 1 do
-  begin
-    PutCh(S, X, T, '─', BorderAttr);
-    PutCh(S, X, B, '─', BorderAttr);
-  end;
-  for Y := T + 1 to B - 1 do
-  begin
-    PutCh(S, L, Y, '│', BorderAttr);
-    PutCh(S, R, Y, '│', BorderAttr);
-  end;
-
-  PutText(S, L + 2, T, UnicodeString(' History '), TitleAttr);
+  NormalAttr := OnBg(Theme.Text, Theme.RaisedBg);
+  MutedAttr := OnBg(Theme.Muted, Theme.RaisedBg);
+  SelAttr := OnBg(Theme.AccentSoft, Theme.RaisedBg);
+  DimAttr := OnBg(Theme.Muted, Theme.RaisedBg);
+  UndoneAttr := OnBg(Theme.Error, Theme.RaisedBg);
 
   if Length(FRows) = 0 then
   begin
-    PutText(S, L + 2, T + 1, UnicodeString('no turns recorded yet'), MutedAttr);
+    PutText(S, L + HistoryRowPad, T, UnicodeString('no turns recorded yet'),
+      MutedAttr);
   end
   else
     for I := 0 to VisibleRows - 1 do
@@ -292,7 +287,9 @@ begin
       Index := I;
       if Index > High(FRows) then
         Break;
-      Y := T + 1 + I;
+      Y := T + I;
+      if Y > B then
+        Break;
       Row := FRows[Index];
 
       { The stat column first, so the numbers line up down the list regardless of
@@ -342,9 +339,6 @@ begin
       else
         PutText(S, L + HistoryRowPad, Y, ULine, NormalAttr);
     end;
-
-  PutText(S, L + 2, B, UnicodeString(IntentVerb), OkAttr);
-  PutText(S, R - 20, B, UnicodeString('enter choose  esc close'), MutedAttr);
 end;
 
 function THistoryModal.HandleEvent(const E: TInputEvent): Boolean;

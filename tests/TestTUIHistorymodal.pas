@@ -304,13 +304,16 @@ begin
   FModal.SetRows(Rows3);
   FModal.Intent := hiUndo;
   Render;
-  Footer := FSurface.RowText(SurfaceH - 1, 0, SurfaceW);
+  { The CTA row is TModal's, one row above the bottom border: TModal puts a
+    divider row then the CTAs, both above the frame. It used to be the last row
+    when the dialog drew its own footer. }
+  Footer := FSurface.RowText(SurfaceH - 2, 0, SurfaceW);
   AssertTrue('undo verb: ' + string(Footer), Pos('undo to this turn',
     string(Footer)) > 0);
 
   FModal.Intent := hiRevert;
   Render;
-  Footer := FSurface.RowText(SurfaceH - 1, 0, SurfaceW);
+  Footer := FSurface.RowText(SurfaceH - 2, 0, SurfaceW);
   AssertTrue('revert verb: ' + string(Footer), Pos('revert this turn',
     string(Footer)) > 0);
 
