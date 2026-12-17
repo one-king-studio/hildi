@@ -40,6 +40,11 @@ type
     procedure DrawBraille(AX, AY: Integer; AMask: Byte; AR, AG, AB: Byte);
     procedure DrawBox(AX, AY: Integer; ACode: Cardinal; AR, AG, AB: Byte);
     procedure DrawBlock(AX, AY: Integer; ACode: Cardinal; AR, AG, AB: Byte);
+    { The glyphs that are neither ASCII, braille, box nor block: the bullets,
+      arrows, ticks and stars the surface uses. Drawn from primitives, a few
+      code points at a time; anything unhandled falls to the placeholder. }
+    function DrawOther(AX, AY: Integer; ACode: Cardinal;
+      AR, AG, AB: Byte): Boolean;
     procedure DrawPlaceholder(AX, AY: Integer; AR, AG, AB: Byte);
   public
     constructor Create(ACellW, ACellH: Integer);
@@ -342,6 +347,117 @@ begin
   end;
 end;
 
+function TRasterizer.DrawOther(AX, AY: Integer; ACode: Cardinal;
+  AR, AG, AB: Byte): Boolean;
+const
+  { A dot is this wide and tall at the centre of the cell. }
+  DotR = 1;
+var
+  CX, CY, I, W, H: Integer;
+begin
+  Result := True;
+  CX := AX + FCellW div 2;
+  CY := AY + FCellH div 2;
+  W := FCellW;
+  H := FCellH;
+  case ACode of
+    $00B7: { · } FillRectPx(CX, CY, 1, 1, AR, AG, AB);
+    $2022: { • } FillRectPx(CX - DotR, CY - DotR, DotR * 2 + 1, DotR * 2 + 1,
+      AR, AG, AB);
+    $25E6: { ◦ } FillRectPx(CX - 1, CY - 1, 3, 1, AR, AG, AB);
+    $25CB: { ○ }
+      begin
+        FillRectPx(CX - 2, CY - 2, 5, 1, AR, AG, AB);
+        FillRectPx(CX - 2, CY + 2, 5, 1, AR, AG, AB);
+        FillRectPx(CX - 2, CY - 1, 1, 3, AR, AG, AB);
+        FillRectPx(CX + 2, CY - 1, 1, 3, AR, AG, AB);
+      end;
+    $2026: { … } for I := -2 to 2 do
+      if I mod 2 = 0 then
+        FillRectPx(CX + I, CY, 1, 1, AR, AG, AB);
+    $2014: { — } FillRectPx(AX + 1, CY, W - 2, 1, AR, AG, AB);
+    $00BB: { » }
+      begin
+        FillRectPx(CX - 2, CY - 2, 1, 1, AR, AG, AB);
+        FillRectPx(CX - 1, CY - 1, 1, 1, AR, AG, AB);
+        FillRectPx(CX - 2, CY, 1, 1, AR, AG, AB);
+        FillRectPx(CX, CY - 2, 1, 1, AR, AG, AB);
+        FillRectPx(CX + 1, CY - 1, 1, 1, AR, AG, AB);
+        FillRectPx(CX, CY, 1, 1, AR, AG, AB);
+      end;
+    $2192: { → }
+      begin
+        FillRectPx(AX + 1, CY, W - 3, 1, AR, AG, AB);
+        FillRectPx(CX + 1, CY - 1, 1, 1, AR, AG, AB);
+        FillRectPx(CX + 2, CY - 2, 1, 1, AR, AG, AB);
+        FillRectPx(CX + 1, CY + 1, 1, 1, AR, AG, AB);
+        FillRectPx(CX + 2, CY + 2, 1, 1, AR, AG, AB);
+      end;
+    $25B2: { ▲ }
+      begin
+        FillRectPx(CX, AY + 3, 1, 1, AR, AG, AB);
+        FillRectPx(CX - 1, AY + 4, 3, 1, AR, AG, AB);
+        FillRectPx(CX - 2, AY + 5, 5, 1, AR, AG, AB);
+        FillRectPx(CX - 3, AY + 6, 7, 1, AR, AG, AB);
+      end;
+    $25BC: { ▼ }
+      begin
+        FillRectPx(CX - 3, AY + H - 7, 7, 1, AR, AG, AB);
+        FillRectPx(CX - 2, AY + H - 6, 5, 1, AR, AG, AB);
+        FillRectPx(CX - 1, AY + H - 5, 3, 1, AR, AG, AB);
+        FillRectPx(CX, AY + H - 4, 1, 1, AR, AG, AB);
+      end;
+    $25B6: { ▶ }
+      begin
+        FillRectPx(CX - 2, CY - 2, 1, 1, AR, AG, AB);
+        FillRectPx(CX - 2, CY - 1, 2, 1, AR, AG, AB);
+        FillRectPx(CX - 2, CY, 3, 1, AR, AG, AB);
+        FillRectPx(CX - 2, CY + 1, 2, 1, AR, AG, AB);
+        FillRectPx(CX - 2, CY + 2, 1, 1, AR, AG, AB);
+      end;
+    $2713: { ✓ }
+      begin
+        FillRectPx(CX - 3, CY, 1, 1, AR, AG, AB);
+        FillRectPx(CX - 2, CY + 1, 1, 1, AR, AG, AB);
+        FillRectPx(CX - 1, CY + 2, 1, 1, AR, AG, AB);
+        FillRectPx(CX, CY + 1, 1, 1, AR, AG, AB);
+        FillRectPx(CX + 1, CY, 1, 1, AR, AG, AB);
+        FillRectPx(CX + 2, CY - 1, 1, 1, AR, AG, AB);
+        FillRectPx(CX + 3, CY - 2, 1, 1, AR, AG, AB);
+      end;
+    $2717: { ✗ }
+      begin
+        FillRectPx(CX - 2, CY - 2, 1, 1, AR, AG, AB);
+        FillRectPx(CX - 1, CY - 1, 1, 1, AR, AG, AB);
+        FillRectPx(CX, CY, 1, 1, AR, AG, AB);
+        FillRectPx(CX + 1, CY + 1, 1, 1, AR, AG, AB);
+        FillRectPx(CX + 2, CY + 2, 1, 1, AR, AG, AB);
+        FillRectPx(CX + 2, CY - 2, 1, 1, AR, AG, AB);
+        FillRectPx(CX + 1, CY - 1, 1, 1, AR, AG, AB);
+        FillRectPx(CX - 1, CY + 1, 1, 1, AR, AG, AB);
+        FillRectPx(CX - 2, CY + 2, 1, 1, AR, AG, AB);
+      end;
+    $276F: { ❯ }
+      begin
+        FillRectPx(CX - 2, CY - 2, 1, 1, AR, AG, AB);
+        FillRectPx(CX - 1, CY - 1, 1, 1, AR, AG, AB);
+        FillRectPx(CX, CY, 1, 1, AR, AG, AB);
+        FillRectPx(CX - 1, CY + 1, 1, 1, AR, AG, AB);
+        FillRectPx(CX - 2, CY + 2, 1, 1, AR, AG, AB);
+      end;
+    $2605: { ★ }
+      begin
+        FillRectPx(CX, CY - 3, 1, 2, AR, AG, AB);
+        FillRectPx(CX - 3, CY - 1, 7, 2, AR, AG, AB);
+        FillRectPx(CX - 1, CY + 1, 3, 1, AR, AG, AB);
+        FillRectPx(CX - 2, CY + 2, 1, 1, AR, AG, AB);
+        FillRectPx(CX + 2, CY + 2, 1, 1, AR, AG, AB);
+      end;
+  else
+    Result := False;
+  end;
+end;
+
 procedure TRasterizer.DrawPlaceholder(AX, AY: Integer; AR, AG, AB: Byte);
 begin
   { A glyph the renderer cannot draw must be VISIBLE, not a blank cell. A
@@ -396,7 +512,7 @@ begin
         DrawBox(X * FCellW, Y * FCellH, CP, FgR, FgG, FgB)
       else if (CP >= $2580) and (CP <= $259F) then
         DrawBlock(X * FCellW, Y * FCellH, CP, FgR, FgG, FgB)
-      else
+      else if not DrawOther(X * FCellW, Y * FCellH, CP, FgR, FgG, FgB) then
         DrawPlaceholder(X * FCellW, Y * FCellH, FgR, FgG, FgB);
     end;
 end;

@@ -47,6 +47,7 @@ uses
   HildiAgentDialog, HildiAgentDialogUi,
   HildiProviderDialog, HildiProviderDialogUi,
   HildiMcpModal, HildiSessionsModal, HildiSkillModal,
+  HildiHistoryModal, HildiApproval, HildiApprovalModal,
   TUIRaster;
 
 const
@@ -413,6 +414,74 @@ begin
   end;
 end;
 
+{ The history dialog: one list, three intents. A long title shows the
+  truncation; an undone row the colour difference. }
+procedure PaintHistory(const S: ISurface; ATheme: TTheme; AW, AH: Integer);
+var
+  Wrap: TContainer;
+  M: THistoryModal;
+  Rows: THistoryRowArray;
+begin
+  M := THistoryModal.Create(ATheme);
+  SetLength(Rows, 4);
+  Rows[0].TurnId := 30; Rows[0].Seq := 3;
+  Rows[0].Title := 'fix the login redirect'; Rows[0].Files := 2;
+  Rows[0].Added := 10; Rows[0].Removed := 4; Rows[0].CountsKnown := True;
+  Rows[0].Selectable := True;
+  Rows[1].TurnId := 20; Rows[1].Seq := 2;
+  Rows[1].Title := 'a very long turn title that must be truncated somewhere before the right border';
+  Rows[1].Files := 1; Rows[1].Added := 3; Rows[1].Removed := 0;
+  Rows[1].CountsKnown := True; Rows[1].Selectable := True;
+  Rows[2].TurnId := 10; Rows[2].Seq := 1;
+  Rows[2].Title := 'a turn with no patch'; Rows[2].Files := 2;
+  Rows[2].CountsKnown := False; Rows[2].Selectable := True;
+  Rows[3].TurnId := 5; Rows[3].Seq := 0;
+  Rows[3].Title := 'already undone'; Rows[3].Files := 1;
+  Rows[3].Added := 1; Rows[3].Removed := 1; Rows[3].CountsKnown := True;
+  Rows[3].Undone := True; Rows[3].Selectable := True;
+  M.SetRows(Rows);
+  Wrap := Centre(M, AW, AH);
+  try
+    Wrap.Render(S);
+  finally
+    Wrap.Free;
+  end;
+end;
+
+{ The approval dialog: reason, the command on the sunken band, options, scope
+  and the fixed footer. A long command shows the FIXED-height band and its
+  scroll window. }
+procedure PaintApproval(const S: ISurface; ATheme: TTheme; AW, AH: Integer);
+var
+  Wrap: TContainer;
+  M: TApprovalModal;
+  Ask: TApprovalAsk;
+  I: Integer;
+  Script: string;
+begin
+  Ask := Default(TApprovalAsk);
+  Script := '';
+  Ask.Reason := 'free space before the deploy';
+  Ask.WorkDir := '/tmp';
+  for I := 0 to 11 do
+    Script := Script + 'rm -rf build/cache-' + IntToStr(I) + ' && '#10;
+  Script := Script + 'rm -rf build/';
+  Ask.Script := Script;
+  Ask.FocusStart := Length(Script) - Length('rm -rf build/') + 1;
+  Ask.FocusLen := Length('rm -rf build/');
+  SetLength(Ask.Options, 3);
+  Ask.Options[0].Key := 'once';   Ask.Options[0].Caption := 'allow once';
+  Ask.Options[1].Key := 'exact';  Ask.Options[1].Caption := 'always this exact command';
+  Ask.Options[2].Key := 'any';    Ask.Options[2].Caption := 'always command with any arguments';
+  M := TApprovalModal.Create(Ask, ATheme);
+  Wrap := Centre(M, AW, AH);
+  try
+    Wrap.Render(S);
+  finally
+    Wrap.Free;
+  end;
+end;
+
 { The chat panel alone - the shell the operator lives in. }
 procedure PaintChat(const S: ISurface; ATheme: TTheme; AW, AH: Integer);
 var
@@ -612,6 +681,10 @@ begin
     Result := @PaintSessions
   else if AName = 'skill' then
     Result := @PaintSkill
+  else if AName = 'history' then
+    Result := @PaintHistory
+  else if AName = 'approval' then
+    Result := @PaintApproval
   else
     Result := nil;
 end;
@@ -620,7 +693,7 @@ procedure Usage;
 begin
   writeln('usage: tui-shots <screen> <out.svg> [WxH]');
   writeln('screens: provider agent app app+agent blocks');
-  writeln('         agents providers mcp sessions skill');
+  writeln('         agents providers mcp sessions skill history approval');
   writeln('  WxH   drawing area in cells (default ', DefaultW, 'x', DefaultH, ')');
 end;
 
