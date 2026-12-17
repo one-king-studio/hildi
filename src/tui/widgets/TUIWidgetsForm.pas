@@ -368,9 +368,14 @@ const
 
   { The form's own margin inside whatever rect it is given: the modal's inner
     rect reaches the border column (so a scrollbar can sit on it), and a field
-    painted to that column overwrites the frame. One column each side, one row
-    at the top. }
-  FormPadX = 1;
+    painted to that column overwrites the frame. One column on the left, one
+    row at the top.
+
+    THE RIGHT IS WIDER because the scrollbar lives there: with a one-column pad
+    the control well ran right up against the border, so the thumb sat flush on
+    the field with no air between them. Three columns leaves the gap. }
+  FormPadLeft = 1;
+  FormPadRight = 3;
   FormPadY = 1;
 
 
@@ -1485,8 +1490,8 @@ begin
     PADS ITSELF: the modal's inner rect reaches the border column, so a field
     painted to that column overwrites the frame. One column each side, one row
     at the top. }
-  X := ABounds.X + FormPadX;
-  W := ABounds.W - 2 * FormPadX;
+  X := ABounds.X + FormPadLeft;
+  W := ABounds.W - FormPadLeft - FormPadRight;
   if W < 1 then
     W := 1;
   Y := ABounds.Y + FormPadY;

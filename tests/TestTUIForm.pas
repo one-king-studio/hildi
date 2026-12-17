@@ -684,9 +684,11 @@ begin
     AssertEquals('first field on row 1', 1, A.Bounds.Y);
     AssertEquals('first field is two rows', 2, A.Bounds.H);
     AssertEquals('second field is one gap below', 4, B.Bounds.Y);
-    { The fields span the PADDED form: one column each side (FormPadX). }
-    AssertEquals('first field spans the padded form', 38, A.Bounds.W);
-    AssertEquals('second field spans the padded form', 38, B.Bounds.W);
+    { The fields span the PADDED form: 1 column left, 3 right (FormPadLeft /
+      FormPadRight - the wider right margin leaves air between the control and
+      the scrollbar). 40 - 1 - 3 = 36. }
+    AssertEquals('first field spans the padded form', 36, A.Bounds.W);
+    AssertEquals('second field spans the padded form', 36, B.Bounds.W);
     AssertEquals('and starts one column in', 1, A.Bounds.X);
   finally
     F.Free;
