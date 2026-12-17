@@ -250,14 +250,15 @@ begin
   try
     Modal.Arrange(Rc(40, MeasuredHeight(Modal)));
     Modal.Render(Surface);
-    { Option 2 (row 6) is unselected and normal. }
+    { Option 2 (row 6) is unselected and normal. The caption starts at column
+      5 now: the body is padded BodyPadX=2 and "-> " sits in front of it. }
     AssertEquals('unselected is normal', DarkTheme.Text.Fg,
-      Surface.CellAt(4, 6).Attr.Fg);
+      Surface.CellAt(5, 6).Attr.Fg);
 
     AssertTrue('hover handled', Modal.HandleEvent(Mouse(5, 6, mbNone)));
     Modal.Render(Surface);
     AssertEquals('hovered option brightens', DarkTheme.AccentSoft.Fg,
-      Surface.CellAt(4, 6).Attr.Fg);
+      Surface.CellAt(5, 6).Attr.Fg);
   finally
     Modal.Free;
     Surface.Free;
@@ -348,7 +349,7 @@ begin
     AssertTrue('unselected has a bullet',
       Pos('◦ Option 2', Surface.RowText(6, 0, 40)) > 0);
     AssertEquals('selected text uses the soft accent', DarkTheme.AccentSoft.Fg,
-      Surface.CellAt(4, 5).Attr.Fg);
+      Surface.CellAt(5, 5).Attr.Fg);
 
     Modal.HandleEvent(Key(kkDown));
     Modal.Render(Surface);
@@ -601,9 +602,12 @@ begin
   try
     Modal.Arrange(Rc(40, MeasuredHeight(Modal)));
     Modal.Render(Surface);
-    AssertTrue('reason label', Pos('reason:', Surface.RowText(1, 0, 40)) > 0);
-    AssertTrue('reason text',
+    { NO 'reason: ' label any more: the reason IS the first line of the body,
+      so the first readable thing is why the operator is being asked. }
+    AssertTrue('reason text is the first line',
       Pos('free the build dir', Surface.RowText(1, 0, 40)) > 0);
+    AssertTrue('and there is no label in front of it',
+      Pos('reason:', Surface.RowText(1, 0, 40)) = 0);
   finally
     Modal.Free;
     Surface.Free;
@@ -620,8 +624,7 @@ begin
   try
     Modal.Arrange(Rc(40, MeasuredHeight(Modal)));
     Modal.Render(Surface);
-    AssertTrue('label still drawn', Pos('reason:', Surface.RowText(1, 0, 40)) > 0);
-    AssertTrue('placeholder',
+    AssertTrue('placeholder on the first line',
       Pos('—', Surface.RowText(1, 0, 40)) > 0);
   finally
     Modal.Free;
@@ -642,10 +645,12 @@ begin
   try
     Modal.Arrange(Rc(40, MeasuredHeight(Modal)));
     Modal.Render(Surface);
+    { No 'reason: ' label any more, so the reason wraps at the FULL body width
+      and 'ffff' fits on the first line. }
     AssertTrue('first reason line',
-      Pos('aaaa bbbb cccc dddd eeee', Surface.RowText(1, 0, 40)) > 0);
+      Pos('aaaa bbbb cccc dddd eeee ffff', Surface.RowText(1, 0, 40)) > 0);
     AssertTrue('second reason line',
-      Pos('ffff gggg hhhh iiii jjjj', Surface.RowText(2, 0, 40)) > 0);
+      Pos('gggg hhhh iiii jjjj', Surface.RowText(2, 0, 40)) > 0);
     { Two reason rows push the options down. }
     AssertTrue('options below the reason',
       Pos('Option 1', Surface.RowText(6, 0, 40)) > 0);

@@ -40,7 +40,7 @@ uses
   TUIBase, TUIInput,
   TUISurface, TUIWidget,
   TUITheme, TUICompact,
-  TUIWidgetsModal,
+  TUIWidgetsModal, TUIWidgetsScroll,
   HildiApproval;
 
 type
@@ -69,6 +69,23 @@ type
     FFocusRow: Integer;
     FScroll: Integer;
     FScriptWidth: Integer;
+    { The body's scroll offset, in rows, and the band height of the last
+      layout (min(script rows, MaxScriptRows): the band RESIZES to its content
+      up to the maximum, then scrolls). }
+    FBodyScroll: Integer;
+    FBandView: Integer;
+    { The body's total rows and its visible rows, for the scrollbar. }
+    FBodyTotal: Integer;
+    FBodyView: Integer;
+    { Rows the band holds: the summary lines plus the script rows. }
+    FBandContent: Integer;
+    procedure BodyRowsInfo(AWidth, ATop: Integer;
+      out AReasonRows, AWdirRow, ABandTop, ABandRows, AOption0, AScopeRow,
+      ATotal: Integer);
+    procedure ScrollBodyBy(ADelta: Integer);
+    procedure ComputeBandScreen(out ATop, ARows: Integer);
+    procedure DrawBar(const S: ISurface; AX, AY, AHeight, AContent, APage,
+      AValue: Integer);
     procedure EnsureLayout(AWidth: Integer);
     function ScriptBandRows: Integer;
     procedure ScrollBy(ADelta: Integer);
@@ -126,12 +143,14 @@ const
   RightPad = 2;
   { Columns/rows kept clear of the screen edge when the dialog grows. }
   EdgePad = 4;
-  { Width of the 'reason: ' label, before the reason text. }
-  ReasonLabelW = 8;
-  { Inline padding inside the sunken details band, on each side. }
-  DetailPad = 2;
-  { The script band never shows more rows than this; PageUp/PageDown (or the
-    wheel) scroll the rest. }
+  { Columns inset from the frame on BOTH sides of the body. The body pads
+    itself so nothing sits against a border - the frame's inner rect reaches
+    the border column, the way a scroll container wants it. }
+  BodyPadX = 2;
+  { One column of inset inside the sunken band, each side. }
+  BandPad = 1;
+  { The band's maximum height. It resizes to the script up to this, then
+    scrolls on its own bar; a long command no longer grows the dialog. }
   MaxScriptRows = 8;
   { What the pointer is over. }
   HoverNone = -1;
@@ -297,13 +316,17 @@ begin
     FScriptRows, FFocusRow);
   FScriptWidth := AWidth;
   FScroll := 0;
-  { Open on the command being approved, when the script is longer than the
-    band. }
-  if FFocusRow >= MaxScriptRows then
+  { Open on the command being approved: a long command must not hide the
+    segment the ask is about. The focus row is a SCRIPT row, which sits below
+    the summary lines inside the band. }
+  if FFocusRow >= 0 then
+  begin
     FScroll := FFocusRow - (MaxScriptRows div 2);
+    if FScroll < 0 then
+      FScroll := 0;
+  end;
   ScrollBy(0);
 end;
-
 function TApprovalModal.SummaryLines(AWidth: Integer): TUnicodeLines;
 begin
   Result := WrapPlain(CompactLines(UnicodeString(FAsk.Summary),
@@ -317,23 +340,19 @@ end;
 
 function TApprovalModal.ScriptBandRows: Integer;
 begin
-  { A FIXED band whenever there is a script. It used to be the script's own
-    row count, capped at MaxScriptRows - so the dialog changed height as asks
-    with commands of different lengths arrived, and the box jumped on screen.
-    Wordwrap (LayoutScript) and the scroll window (PageUp/PageDown, the wheel)
-    carry the content. }
-  if FAsk.Script = '' then
-    Result := 0
-  else
-    Result := MaxScriptRows;
+  { The band RESIZES to its content up to MaxScriptRows, then scrolls. FBandView
+    is set by BodyRowsInfo for the current width. }
+  Result := FBandView;
 end;
-
 procedure TApprovalModal.ScrollBy(ADelta: Integer);
 var
-  Max: Integer;
+  Max, View: Integer;
 begin
   Inc(FScroll, ADelta);
-  Max := Length(FScriptRows) - MaxScriptRows;
+  View := FBandView;
+  if View < 1 then
+    View := MaxScriptRows;
+  Max := FBandContent - View;
   if Max < 0 then
     Max := 0;
   if FScroll > Max then
@@ -342,6 +361,29 @@ begin
     FScroll := 0;
 end;
 
+procedure TApprovalModal.ComputeBandScreen(out ATop, ARows: Integer);
+var
+  ReasonRows, WdirRow, BandTop, BandRows, Option0, ScopeRow, Total: Integer;
+begin
+  BodyRowsInfo(FBounds.W, 0, ReasonRows, WdirRow, BandTop, BandRows, Option0,
+    ScopeRow, Total);
+  ATop := InnerRect.Y + BandTop - FBodyScroll;
+  ARows := BandRows;
+end;
+
+procedure TApprovalModal.ScrollBodyBy(ADelta: Integer);
+var
+  Max: Integer;
+begin
+  Inc(FBodyScroll, ADelta);
+  Max := FBodyTotal - FBodyView;
+  if Max < 0 then
+    Max := 0;
+  if FBodyScroll > Max then
+    FBodyScroll := Max;
+  if FBodyScroll < 0 then
+    FBodyScroll := 0;
+end;
 function ScopeName(AScope: TApprovalScope): string;
 begin
   case AScope of
@@ -494,15 +536,30 @@ begin
 end;
 
 { The wrap widths for the reason text and the details band inside a box of
-  ABoxW columns. The details carry an inline pad on each side. }
+  ABoxW columns. The BODY is inset BodyPadX on each side (so nothing sits
+  against a border), and the band adds its own BandPad inside that. The reason
+  no longer carries a 'reason: ' label, so it uses the full body width. }
 procedure ContentWidths(const ABoxW: Integer; out AReasonW, ADetailW: Integer);
+var
+  BodyW: Integer;
 begin
-  ADetailW := ABoxW - 4 - 2 * DetailPad;
-  AReasonW := ABoxW - 4 - ReasonLabelW;
+  BodyW := ABoxW - 2 - 2 * BodyPadX;
+  AReasonW := BodyW;
+  ADetailW := BodyW - 2 * BandPad;
   if ADetailW < 1 then
     ADetailW := 1;
   if AReasonW < 1 then
     AReasonW := 1;
+end;
+
+{ The band's text width inside a box of ABoxW columns: the helper the scroll-key
+  handlers need so EnsureLayout is laid out at the same width Render uses. }
+function BandTextWidth(const ABoxW: Integer): Integer;
+var
+  R, D: Integer;
+begin
+  ContentWidths(ABoxW, R, D);
+  Result := D;
 end;
 
 constructor TApprovalModal.Create(const AAsk: TApprovalAsk);
@@ -536,6 +593,7 @@ begin
   FAnswered := False;
   FHover := HoverNone;
   FScroll := 0;
+  FBodyScroll := 0;
   FScriptRows := nil;
   FFocusRow := -1;
   FScriptWidth := 0;
@@ -544,32 +602,97 @@ end;
 
 function TApprovalModal.RightCol(const AText: UnicodeString): Integer;
 begin
-  Result := FBounds.X + FBounds.W - 1 - 1 - RightPad - StringWidth(AText) + 1;
+  { Right-anchored inside the PADDED body: the text area ends BodyPadX columns
+    short of the border, so nothing sits against the frame. }
+  Result := FBounds.X + FBounds.W - 1 - 1 - BodyPadX - StringWidth(AText) + 1;
+end;
+procedure TApprovalModal.BodyRowsInfo(AWidth, ATop: Integer;
+  out AReasonRows, AWdirRow, ABandTop, ABandRows, AOption0, AScopeRow,
+  ATotal: Integer);
+var
+  ReasonW, DetailW, R, ContentRows: Integer;
+begin
+  ContentWidths(AWidth, ReasonW, DetailW);
+  R := Length(WrapPlain(CompactLines(UnicodeString(FAsk.Reason),
+    DefaultCompactOptions), ReasonW));
+  if R < 1 then
+    R := 1;
+  AReasonRows := R;
+
+  ContentRows := 0;
+  if ShowSummary then
+    Inc(ContentRows, Length(SummaryLines(DetailW)));
+  if FAsk.Script <> '' then
+  begin
+    EnsureLayout(DetailW);
+    Inc(ContentRows, Length(FScriptRows));
+  end;
+  if ContentRows < 1 then
+    ContentRows := 1;
+  FBandContent := ContentRows;
+  { The band RESIZES to its content, up to MaxScriptRows; past that it scrolls
+    on its own bar. A short command is a short band, not a padded one. }
+  FBandView := ContentRows;
+  if FBandView > MaxScriptRows then
+    FBandView := MaxScriptRows;
+  if FBandView < 1 then
+    FBandView := 1;
+  ABandRows := FBandView;
+
+  { The layout, top to bottom:
+      reason lines          <- the first thing the operator reads
+      blank
+      wdir                  <- immediately above the band, no blank
+      band
+      blank
+      options
+      blank
+      scope }
+  AWdirRow := -1;
+  ABandTop := AReasonRows + 1;
+  if FAsk.WorkDir <> '' then
+  begin
+    AWdirRow := ABandTop;
+    Inc(ABandTop);
+  end;
+  AOption0 := ABandTop + ABandRows + 1;
+  AScopeRow := AOption0 + Length(FAsk.Options) + 1;
+  ATotal := AScopeRow + 1;
+end;
+
+procedure TApprovalModal.DrawBar(const S: ISurface; AX, AY, AHeight, AContent,
+  APage, AValue: Integer);
+var
+  Bar: TScrollBar;
+begin
+  { The SAME scrollbar the chat uses: no track (the border reads as the track),
+    a thick thumb. Reused rather than re-drawn, so the UI cannot drift. }
+  if (AHeight < 1) or (AContent <= APage) then
+    Exit;
+  Bar := TScrollBar.Create(soVertical);
+  try
+    Bar.TrackVisible := False;
+    Bar.Range := AContent;
+    Bar.Page := APage;
+    Bar.Value := AValue;
+    Bar.Arrange(Rc(AX, AY, 1, AHeight));
+    Bar.Render(S);
+  finally
+    Bar.Free;
+  end;
 end;
 
 function TApprovalModal.RowOptionBase: Integer;
 var
-  ReasonW, DetailW, R, D: Integer;
+  ReasonRows, WdirRow, BandTop, BandRows, Option0, ScopeRow, Total: Integer;
 begin
-  ContentWidths(FBounds.W, ReasonW, DetailW);
-  R := Length(WrapPlain(CompactLines(UnicodeString(FAsk.Reason),
-    DefaultCompactOptions), ReasonW));
-  D := 0;
-  if ShowSummary then
-    Inc(D, Length(SummaryLines(DetailW)));
-  if FAsk.Script <> '' then
-  begin
-    EnsureLayout(DetailW);
-    Inc(D, ScriptBandRows);
-  end;
-  if R < 1 then
-    R := 1;
-  if D < 1 then
-    D := 1;
-  { Top border, [wdir], the reason rows, a blank, the details rows, one blank. }
-  Result := FBounds.Y + 1 + Ord(FAsk.WorkDir <> '') + R + 1 + D + 1;
+  BodyRowsInfo(FBounds.W, 0, ReasonRows, WdirRow, BandTop, BandRows, Option0,
+    ScopeRow, Total);
+  FBodyTotal := Total;
+  FBodyView := InnerRect.H;
+  { Options are anchored in BODY coordinates minus the scroll offset. }
+  Result := InnerRect.Y + Option0 - FBodyScroll;
 end;
-
 function TApprovalModal.RowAt(AX, AY: Integer): Integer;
 var
   N, L, R, T, B, X, Option0, FooterRow: Integer;
@@ -585,22 +708,24 @@ begin
   Option0 := RowOptionBase;
   if (AY >= Option0) and (AY < Option0 + N) then
     Exit(AY - Option0);
-  FooterRow := Option0 + N + 3;
+  { The footer is TModal's now: it draws the CTA row one row above the bottom
+    border, inset ModalFooterPad. Hit-test against the SAME geometry it drew
+    with (FooterWidth is the shared rule), or the two drift a column. }
+  FooterRow := FBounds.Y + FBounds.H - ModalFooterRows;
   if AY = FooterRow then
   begin
-    X := RightCol(FooterKeys);
+    X := FBounds.X + FBounds.W - 1 - ModalFooterPad - FooterWidth;
     if (AX >= X) and (AX < X + 12) then
       Exit(HitAccept);
     if (AX >= X + 15) and (AX < X + 23) then
       Exit(HitDeny);
   end;
 end;
-
 function TApprovalModal.Measure(const AAvail: TSize): TSize;
 var
-  I, W, OptW, ScopeW, InnerW, MaxW, MaxH, R, D, ReasonW, DetailW: Integer;
+  I, W, OptW, ScopeW, InnerW, MaxW, MaxH, BodyCap: Integer;
   NaturalW: Integer;
-  H0, Over, Band, Take: Integer;
+  ReasonRows, WdirRow, BandTop, BandRows, Option0, ScopeRow, Total: Integer;
 begin
   Result := Default(TSize);
   ScopeW := StringWidth(UnicodeString('scope: ') +
@@ -620,16 +745,11 @@ begin
     W := ScopeW;
   if W < MinWidth then
     W := MinWidth;
-  { Let a wide reason or detail line widen the box, up to the edge padding. }
   NaturalW := LongestLineWidth(UnicodeString(FAsk.Summary)) + 4;
-  if LongestLineWidth(UnicodeString(FAsk.Reason)) + 4 + ReasonLabelW >
-    NaturalW then
-    NaturalW := LongestLineWidth(UnicodeString(FAsk.Reason)) + 4 +
-      ReasonLabelW;
+  if LongestLineWidth(UnicodeString(FAsk.Reason)) + 4 > NaturalW then
+    NaturalW := LongestLineWidth(UnicodeString(FAsk.Reason)) + 4;
   if NaturalW > W then
     W := NaturalW;
-  { The edge padding only bites once the dialog is wider than the minimum; on a
-    very narrow screen the dialog uses what it can. }
   MaxW := AAvail.W - 2 * EdgePad;
   if MaxW < MinWidth then
     MaxW := AAvail.W;
@@ -639,61 +759,36 @@ begin
     W := 4;
   Result.W := W;
 
-  ContentWidths(W, ReasonW, DetailW);
-  R := Length(WrapPlain(CompactLines(UnicodeString(FAsk.Reason),
-    DefaultCompactOptions), ReasonW));
-  D := 0;
-  if ShowSummary then
-    Inc(D, Length(SummaryLines(DetailW)));
-  if FAsk.Script <> '' then
-  begin
-    EnsureLayout(DetailW);
-    Inc(D, ScriptBandRows);
-  end;
-  if R < 1 then
-    R := 1;
-  if D < 1 then
-    D := 1;
+  BodyRowsInfo(W, 0, ReasonRows, WdirRow, BandTop, BandRows, Option0,
+    ScopeRow, Total);
+  FBodyTotal := Total;
+
+  { The BODY scrolls when it is taller than the dialog: the height is capped
+    and the rest is reached on the body's bar. The footer is never surrendered. }
   MaxH := AAvail.H - 2 * EdgePad;
   if MaxH < 7 then
     MaxH := AAvail.H;
-
-  { Under height pressure the SCRIPT band shrinks first, never the footer. An
-    operator who cannot see "accept / deny" has a dialog they cannot dismiss, so
-    the actions bar is the last thing to go.
-
-    Done by giving rows back from the script band before clamping, rather than
-    clamping the final height: a clamp cuts whatever is last, and what is last is
-    the footer. }
-  H0 := R + D + Ord(FAsk.WorkDir <> '') + Length(FAsk.Options) +
-    RowsAfterOptions + 3;
-  if (H0 > MaxH) and (FAsk.Script <> '') then
-  begin
-    Over := H0 - MaxH;
-    Band := ScriptBandRows;
-    Take := Over;
-    if Take > Band then
-      Take := Band;
-    Dec(D, Take);            // give the rows back to the script band
-    H0 := H0 - Take;
-  end;
-  { The footer and borders are never surrendered; if it still does not fit, the
-    box is clipped rather than made unusable. }
-  if H0 > MaxH then
-    H0 := MaxH;
-  Result.H := H0;
+  BodyCap := MaxH - (ModalChromeRows + ModalFooterRows);
+  if BodyCap < 1 then
+    BodyCap := 1;
+  FBodyView := Total;
+  if FBodyView > BodyCap then
+    FBodyView := BodyCap;
+  Result.H := FBodyView + ModalChromeRows + ModalFooterRows;
 end;
-
 procedure TApprovalModal.RenderContent(const S: ISurface);
 var
-  L, R, T, B, N, I, X, Row, InnerL, InnerR, Option0: Integer;
-  D, Col, RowIdx: Integer;
+  L, R, T, B, N, I, Row, ContentL, ContentR, Option0: Integer;
+  BodyTop, BodyBottom, Col, RowIdx, Y: Integer;
+  D: Integer;
   ReasonW, DetailW: Integer;
-  Bg, BorderAttr, MutedAttr, ActiveAttr, NormalAttr, DetailAttr: TAttr;
+  MutedAttr, ActiveAttr, NormalAttr, DetailAttr: TAttr;
   DimAttr, FocusAttr, ReasonAttr, WdAttr: TAttr;
   Key: UnicodeString;
   SRow: TScriptRow;
   ReasonLines, DetailLines: TUnicodeLines;
+  ReasonRows, WdirRow, BandTop, BandRows, ScopeRow, Total: Integer;
+  BarX, SummaryCount: Integer;
 
   procedure Text(ACol, ARow: Integer; const AText: UnicodeString;
     const AAttr: TAttr);
@@ -701,38 +796,30 @@ var
     PutText(S, ACol, ARow, AText, AAttr);
   end;
 
-  procedure Action(ACol, ARow: Integer; const AText: UnicodeString;
-    AActive: Boolean);
-  begin
-    if AActive then
-      Text(ACol, ARow, AText, ActiveAttr)
-    else
-      Text(ACol, ARow, AText, NormalAttr);
-  end;
-
 begin
-  if (FBounds.W < 4) or (FBounds.H < 4) then
+  if (FBounds.W < 8) or (FBounds.H < 6) then
     Exit;
   N := Length(FAsk.Options);
   L := FBounds.X;
   R := FBounds.X + FBounds.W - 1;
-  { TModal drew the frame, the title and the fixed CTA footer. This paints the
-    content rows inside it: InnerRect starts below the title border and ends
-    above the footer's divider. }
-  T := InnerRect.Y;
-  { B is EXCLUSIVE: the row checks below are `Row < B`. Setting it to the last
-    content row clipped that row, and the scope line went missing. }
-  B := T + InnerRect.H;
-  InnerL := L + 1;
-  InnerR := R - 1;
+
+  { TModal drew the frame, the title and the fixed CTA footer. The BODY is
+    inset BodyPadX on each side so nothing sits against a border, and it starts
+    one row below the title border. }
+  BodyTop := InnerRect.Y;
+  BodyBottom := BodyTop + InnerRect.H;
+  ContentL := L + 1 + BodyPadX;
+  ContentR := R - 1 - BodyPadX;
+  BarX := R - 1;
 
   MutedAttr := OnBg(Theme.Muted, Theme.RaisedBg);
   ActiveAttr := OnBg(Theme.AccentSoft, Theme.RaisedBg);
   NormalAttr := OnBg(Theme.Text, Theme.RaisedBg);
-  { The reason is the second thing the eye should land on, so bold; the working
-    directory is a warning-level fact, so it uses the accent colour. }
   ReasonAttr := OnBg(WithStyle(Theme.Text, [sfBold]), Theme.RaisedBg);
   WdAttr := OnBg(Theme.AccentSoft, Theme.RaisedBg);
+  DetailAttr := OnBg(Theme.Text, Theme.SunkenBg);
+  DimAttr := OnBg(WithStyle(Theme.Text, [sfDim]), Theme.SunkenBg);
+  FocusAttr := OnBg(WithStyle(Theme.Text, [sfBold]), Theme.SunkenBg);
 
   ContentWidths(FBounds.W, ReasonW, DetailW);
   ReasonLines := WrapPlain(CompactLines(UnicodeString(FAsk.Reason),
@@ -740,129 +827,129 @@ begin
   DetailLines := WrapPlain(CompactLines(UnicodeString(FAsk.Summary),
     DefaultCompactOptions), DetailW);
 
-  { Working directory, ABOVE the options and highlighted: when a command includes
-    cd, the operator must see where the effects land before choosing a scope.
-    `cd /tmp && touch test.txt` writes outside the workspace, and that is the
-    single most important fact about the ask. }
-  if FAsk.WorkDir <> '' then
-  begin
-    Row := T;
-    if Row < B then
-    begin
-      Text(InnerL + 1, Row, 'wdir: ', MutedAttr);
-      Text(InnerL + 7, Row, UnicodeString(FAsk.WorkDir), WdAttr);
-      Inc(Row);          // the reason starts BELOW it, not on top of it
-    end;
-  end
+  { The body's geometry for this width: reason rows, wdir, band, options,
+    scope. FBodyTotal / FBodyView drive the body scrollbar. }
+  BodyRowsInfo(FBounds.W, 0, ReasonRows, WdirRow, BandTop, BandRows, Option0,
+    ScopeRow, Total);
+  FBodyTotal := Total;
+  FBodyView := InnerRect.H;
+  if FBodyView < 1 then
+    FBodyView := 1;
+  { The summary lines are only PART of the band when ShowSummary says so -
+    BodyRowsInfo counts them that way, so the render must too, or an empty
+    summary's blank line eats a band row. }
+  if ShowSummary then
+    SummaryCount := Length(DetailLines)
   else
-    Row := T;
+    SummaryCount := 0;
 
-  { Reason beneath the title: a muted label, the reason text bolded, with padding
-    on each side so it reads as a distinct block rather than running into the
-    border. Bold because the reason is why the operator is being asked at all -
-    it should be the second thing the eye lands on, after the title. }
-  for I := 0 to High(ReasonLines) do
-  begin
-    if Row >= B then
-      Break;
-    if I = 0 then
-      Text(InnerL + 1, Row, 'reason: ', MutedAttr);
+  S.PushClip(Rc(L + 1, BodyTop, R - L - 1, InnerRect.H));
+  try
+    { THE REASON FIRST: the first readable thing in the dialog, no label.
+      An empty reason still says something - a bare blank line reads as a
+      broken dialog rather than "the model gave no reason". }
     if FAsk.Reason = '' then
-      Text(InnerL + 1 + ReasonLabelW, Row, '—', MutedAttr)
-    else
-      Text(InnerL + 1 + ReasonLabelW, Row, ReasonLines[I], ReasonAttr);
-    Inc(Row);
-  end;
-
-  { A blank line, then the details on the sunken background, with an inline
-    pad on each side. With a script, the whole command is shown, scrolled to
-    the focus: the span being approved is bold and the rest of the script is
-    dimmed - rendition only, no colour, so the eye lands on the command being
-    approved. Without a script (an older producer) the summary is wrapped and
-    compacted. }
-  Inc(Row);
-  if Row < B then
-  begin
-    DetailAttr := OnBg(Theme.Text, Theme.SunkenBg);
-    DimAttr := OnBg(WithStyle(Theme.Text, [sfDim]), Theme.SunkenBg);
-    if ShowSummary then
-      for I := 0 to High(DetailLines) do
-      begin
-        if Row >= B then
-          Break;
-        S.FillRect(Rc(InnerL, Row, InnerR - InnerL + 1, 1), DetailAttr);
-        Text(InnerL + DetailPad, Row, DetailLines[I], DetailAttr);
-        Inc(Row);
-      end;
-    if FAsk.Script <> '' then
     begin
-      EnsureLayout(DetailW);
-      FocusAttr := OnBg(WithStyle(Theme.Text, [sfBold]), Theme.SunkenBg);
-      D := ScriptBandRows;
-      for I := 0 to D - 1 do
+      Y := BodyTop - FBodyScroll;
+      if (Y >= BodyTop) and (Y < BodyBottom) then
+        Text(ContentL, Y, '—', MutedAttr);
+    end
+    else
+      for I := 0 to High(ReasonLines) do
       begin
-        if Row >= B then
+        Y := BodyTop + I - FBodyScroll;
+        if Y >= BodyBottom then
           Break;
-        RowIdx := FScroll + I;
-        if RowIdx > High(FScriptRows) then
-          Break;
-        S.FillRect(Rc(InnerL, Row, InnerR - InnerL + 1, 1), DetailAttr);
-        { No arrow marking the focused row: it shifted the script one column
-          whenever the focus moved, which read as the dialog resizing. The span is
-          already bold, so the eye lands on it unaided. }
-        SRow := FScriptRows[RowIdx];
-        if SRow.HiLen > 0 then
-        begin
-          Col := InnerL + DetailPad;
-          if SRow.HiStart > 1 then
-          begin
-            Text(Col, Row, Copy(SRow.Text, 1, SRow.HiStart - 1), DimAttr);
-            Inc(Col, StringWidth(Copy(SRow.Text, 1, SRow.HiStart - 1)));
-          end;
-          Text(Col, Row, Copy(SRow.Text, SRow.HiStart, SRow.HiLen), FocusAttr);
-          Inc(Col, StringWidth(Copy(SRow.Text, SRow.HiStart, SRow.HiLen)));
-          Text(Col, Row, Copy(SRow.Text, SRow.HiStart + SRow.HiLen, MaxInt),
-            DimAttr);
-        end
-        else
-          Text(InnerL + DetailPad, Row, SRow.Text, DimAttr);
-        Inc(Row);
+        if Y >= BodyTop then
+          Text(ContentL, Y, ReasonLines[I], ReasonAttr);
+      end;
+
+    { A blank row, then the wdir immediately above the band with no gap. }
+    if FAsk.WorkDir <> '' then
+    begin
+      Y := BodyTop + WdirRow - FBodyScroll;
+      if (Y >= BodyTop) and (Y < BodyBottom) then
+      begin
+        Text(ContentL, Y, 'wdir: ', MutedAttr);
+        Text(ContentL + 6, Y, UnicodeString(FAsk.WorkDir), WdAttr);
       end;
     end;
+
+    { The sunken band: summary + script rows, its own scroll window when taller
+      than its resized height. }
+    for I := 0 to BandRows - 1 do
+    begin
+      Y := BodyTop + BandTop + I - FBodyScroll;
+      if (Y < BodyTop) or (Y >= BodyBottom) then
+        Continue;
+      S.FillRect(Rc(ContentL - 1, Y, ContentR - ContentL + 3, 1), DetailAttr);
+      RowIdx := FScroll + I;
+      if RowIdx < SummaryCount then
+      begin
+        Text(ContentL - 1 + BandPad, Y, DetailLines[RowIdx], DetailAttr);
+        Continue;
+      end;
+      { Script rows: the summary lines offset the script inside the band. }
+      D := RowIdx - SummaryCount;
+      if (D < 0) or (D > High(FScriptRows)) then
+        Continue;
+      SRow := FScriptRows[D];
+      if SRow.HiLen > 0 then
+      begin
+        Col := ContentL - 1 + BandPad;
+        if SRow.HiStart > 1 then
+        begin
+          Text(Col, Y, Copy(SRow.Text, 1, SRow.HiStart - 1), DimAttr);
+          Inc(Col, StringWidth(Copy(SRow.Text, 1, SRow.HiStart - 1)));
+        end;
+        Text(Col, Y, Copy(SRow.Text, SRow.HiStart, SRow.HiLen), FocusAttr);
+        Inc(Col, StringWidth(Copy(SRow.Text, SRow.HiStart, SRow.HiLen)));
+        Text(Col, Y, Copy(SRow.Text, SRow.HiStart + SRow.HiLen, MaxInt),
+          DimAttr);
+      end
+      else
+        Text(ContentL - 1 + BandPad, Y, SRow.Text, DimAttr);
+    end;
+
+    { Options, bolted to the body offset. }
+    for I := 0 to N - 1 do
+    begin
+      Y := BodyTop + Option0 + I - FBodyScroll;
+      if (Y < BodyTop) or (Y >= BodyBottom) then
+        Continue;
+      Key := UnicodeString(IntToStr(I + 1));
+      Text(ContentL, Y, '◦ ', MutedAttr);
+      if (I = FSelected) or (I = FHover) then
+        Text(ContentL + 2, Y, UnicodeString(FAsk.Options[I].Caption), ActiveAttr)
+      else
+        Text(ContentL + 2, Y, UnicodeString(FAsk.Options[I].Caption), NormalAttr);
+      Text(ContentR - StringWidth(Key) + 1, Y, Key, MutedAttr);
+    end;
+    if (FSelected >= 0) and (FSelected < N) then
+    begin
+      Y := BodyTop + Option0 + FSelected - FBodyScroll;
+      if (Y >= BodyTop) and (Y < BodyBottom) then
+        Text(ContentL, Y, '→ ', MutedAttr);
+    end;
+
+    { Scope line. }
+    Y := BodyTop + ScopeRow - FBodyScroll;
+    if (Y >= BodyTop) and (Y < BodyBottom) then
+    begin
+      Text(ContentL, Y, 'scope: ', MutedAttr);
+      Text(ContentL + 7, Y, UnicodeString(ScopeName(FScope)), ActiveAttr);
+      Text(ContentR - StringWidth(ScopeKeys) + 1, Y, ScopeKeys, MutedAttr);
+    end;
+  finally
+    S.PopClip;
   end;
 
-  Option0 := RowOptionBase;
-
-  { Options: a bullet, the caption, and the numeric key right-aligned. The
-    selected option, and whichever the pointer is over, use the soft accent. }
-  for I := 0 to N - 1 do
-  begin
-    Row := Option0 + I;
-    if Row >= B then
-      Break;
-    Key := UnicodeString(IntToStr(I + 1));
-    Text(InnerL + 1, Row, '◦ ', MutedAttr);
-    if (I = FSelected) or (I = FHover) then
-      Text(InnerL + 3, Row, UnicodeString(FAsk.Options[I].Caption), ActiveAttr)
-    else
-      Text(InnerL + 3, Row, UnicodeString(FAsk.Options[I].Caption), NormalAttr);
-    Text(RightCol(Key), Row, Key, MutedAttr);
-  end;
-  if (FSelected >= 0) and (FSelected < N) then
-  begin
-    Row := Option0 + FSelected;
-    if Row < B then
-      Text(InnerL + 1, Row, '→ ', MutedAttr);
-  end;
-
-  { Scope line: dimmed label, soft-accent value, dimmed keys. }
-  Row := Option0 + N + 1;
-  if Row < B then
-  begin
-    Text(InnerL + 1, Row, 'scope: ', MutedAttr);
-    Text(InnerL + 8, Row, UnicodeString(ScopeName(FScope)), ActiveAttr);
-    Text(RightCol(ScopeKeys), Row, ScopeKeys, MutedAttr);
-  end;
+  { The TWO scrollbars, same look as the chat's: no track (the border reads as
+    the track), thick thumb, drawn only when the content overflows. }
+  DrawBar(S, BarX, BodyTop, InnerRect.H, Total, FBodyView, FBodyScroll);
+  if FAsk.Script <> '' then
+    DrawBar(S, ContentR, BodyTop + BandTop - FBodyScroll, BandRows,
+      FBandContent, FBandView, FScroll);
 
 end;
 
@@ -901,13 +988,20 @@ end;
 
 function TApprovalModal.HandleEvent(const E: TInputEvent): Boolean;
 var
-  N, Hit: Integer;
+  N, Hit, Delta, BandTopAt, BandRowsAt: Integer;
 begin
   if FAnswered then
     Exit(False);
 
   if E.Kind = ikMouse then
   begin
+    { Where the band is on screen right now - the wheel's area test. }
+    BandTopAt := 0;
+    BandRowsAt := 0;
+    if FAsk.Script <> '' then
+    begin
+      ComputeBandScreen(BandTopAt, BandRowsAt);
+    end;
     Hit := RowAt(E.Mouse.X, E.Mouse.Y);
     if E.Mouse.Button = mbNone then
     begin
@@ -919,13 +1013,19 @@ begin
     end;
     if (E.Mouse.Button = mbWheelUp) or (E.Mouse.Button = mbWheelDown) then
     begin
-      if FAsk.Script = '' then
-        Exit(False);
-      EnsureLayout(FBounds.W - 2 - 2 * DetailPad);
+      { The wheel scrolls the surface UNDER THE POINTER: the command band when
+        it is over the band, the body otherwise. Two scrollbars, two areas,
+        same look. }
+      Delta := 3;
       if E.Mouse.Button = mbWheelUp then
-        ScrollBy(-3)
+        Delta := -3;
+      if FAsk.Script <> '' then
+        EnsureLayout(BandTextWidth(FBounds.W));
+      if (FAsk.Script <> '') and (BandRowsAt > 0) and
+         (E.Mouse.Y >= BandTopAt) and (E.Mouse.Y < BandTopAt + BandRowsAt) then
+        ScrollBy(Delta)
       else
-        ScrollBy(3);
+        ScrollBodyBy(Delta);
       Exit(True);
     end;
     if E.Mouse.Button = mbLeft then
@@ -970,14 +1070,20 @@ begin
       end;
     kkPageUp:
       begin
-        EnsureLayout(FBounds.W - 2 - 2 * DetailPad);
-        ScrollBy(-(MaxScriptRows - 1));
+        EnsureLayout(BandTextWidth(FBounds.W));
+        if FBodyTotal > FBodyView then
+          ScrollBodyBy(-FBodyView)
+        else
+          ScrollBy(-(FBandView - 1));
         Exit(True);
       end;
     kkPageDown:
       begin
-        EnsureLayout(FBounds.W - 2 - 2 * DetailPad);
-        ScrollBy(MaxScriptRows - 1);
+        EnsureLayout(BandTextWidth(FBounds.W));
+        if FBodyTotal > FBodyView then
+          ScrollBodyBy(FBodyView)
+        else
+          ScrollBy(FBandView - 1);
         Exit(True);
       end;
     kkEnter:
