@@ -141,6 +141,10 @@ const
   { Status column width: enough for "up on loaded" plus its separators. }
   MaxKeyCols = 18;
   MaxDescCols = 40;
+  { Columns of air kept between a row's text and the right border: the inner
+    rect reaches the border column, and text clipped to the full width stood on
+    it. The forms keep the same gap. }
+  RowPadRight = 3;
 
 function SpinnerFrame(const AStartMs: Int64): string;
 const
@@ -368,8 +372,12 @@ begin
       replaces the STATUS cell rather than extending the line, because a long
       error would otherwise push the row past the frame. }
     if FRows[I].Error <> '' then
+      { Stopped SHORT of the right border: the inner rect reaches the border
+        column (so a scrollbar can sit on it), so clipping to the full width let
+        the '~' marker stand where the frame should be. Three columns of air,
+        the same as the forms. }
       PutText(S, StatusX, Y, ClipCells(UnicodeString(FRows[I].Error),
-        FBounds.W - (StatusX - FBounds.X)), BadAttr);
+        FBounds.W - (StatusX - FBounds.X) - RowPadRight), BadAttr);
   end;
   if FBusy then
   begin
