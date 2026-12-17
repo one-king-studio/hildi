@@ -866,12 +866,13 @@ begin
       Break;
     C := Default(TCell);
     C.Ch := UnicodeString(T[I]);
+    { ON THE SUNKEN WELL, like the text field: DefaultAttr carries sfScreenBg, so
+      the pick's text punched the screen colour through the inset well. }
+    C.Attr := OnBg(FForm.Theme.Text, FForm.Theme.SunkenBg);
     { Dim when unfocused: the same "this is not where typing goes" cue the text
       field gets from an inert caret. }
-    if Focused then
-      C.Attr := DefaultAttr
-    else
-      C.Attr := WithStyle(DefaultAttr, [sfDim]);
+    if not Focused then
+      C.Attr := WithStyle(C.Attr, [sfDim]);
     S.Put(ARow.X + I, ARow.Y, C);
   end;
 end;
