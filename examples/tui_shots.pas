@@ -42,8 +42,11 @@ uses
   TUIWidgetsModal, TUIWidgetsForm, TUIWidgetsProgress,
   HildiChat, HildiChatPanel,
   HildiHarnessStats,
-  HildiStore,
+  HildiStore, HildiMCPConfig,
   HildiAgentForm, HildiProviderForm,
+  HildiAgentDialog, HildiAgentDialogUi,
+  HildiProviderDialog, HildiProviderDialogUi,
+  HildiMcpModal, HildiSessionsModal, HildiSkillModal,
   TUIRaster;
 
 const
@@ -272,6 +275,144 @@ begin
   end;
 end;
 
+{ --- the other dialogs, so every one of them can be eyeballed ----------- }
+
+{ A list dialog: the frame + footer belong to TModal, the rows to a child
+  widget. Centred like the forms. }
+procedure PaintAgents(const S: ISurface; ATheme: TTheme; AW, AH: Integer);
+var
+  Wrap: TContainer;
+  M: TAgentModal;
+  Items: TAgentListItemArray;
+begin
+  M := TAgentModal.Create(ATheme);
+  SetLength(Items, 4);
+  Items[0].Name := 'hildi'; Items[0].ProviderName := 'fireworks';
+  Items[0].Model := 'kimi-k2-instruct'; Items[0].Active := True;
+  Items[0].ProviderExists := True;
+  Items[0].Summary := 'fireworks - kimi-k2-instruct';
+  Items[1].Name := 'reviewer'; Items[1].ProviderName := 'openrouter';
+  Items[1].Model := 'openai/gpt-4o'; Items[1].ProviderExists := True;
+  Items[1].Summary := 'openrouter - openai/gpt-4o - temp 0.2 - prompt';
+  Items[2].Name := 'summariser'; Items[2].ProviderName := '';
+  Items[2].ProviderExists := True;
+  Items[2].Summary := 'no provider - inherits the active selection';
+  Items[3].Name := 'legacy'; Items[3].ProviderName := 'gone-provider';
+  Items[3].Model := 'm1'; Items[3].ProviderExists := False;
+  Items[3].Summary := 'gone-provider - m1 (provider missing)';
+  M.SetItems(Items);
+  Wrap := Centre(M, AW, AH);
+  try
+    Wrap.Render(S);
+  finally
+    Wrap.Free;
+  end;
+end;
+
+procedure PaintProviders(const S: ISurface; ATheme: TTheme; AW, AH: Integer);
+var
+  Wrap: TContainer;
+  M: TProviderModal;
+  Items: TProviderListItemArray;
+begin
+  M := TProviderModal.Create(ATheme);
+  SetLength(Items, 3);
+  Items[0].Name := 'work'; Items[0].Key := 'fireworks';
+  Items[0].Model := 'kimi-k2-instruct'; Items[0].Active := True;
+  Items[0].Usable := True;
+  Items[0].Summary := 'fireworks - kimi-k2-instruct';
+  Items[1].Name := 'personal'; Items[1].Key := 'openrouter';
+  Items[1].Model := 'openai/gpt-4o'; Items[1].Usable := True;
+  Items[1].Summary := 'openrouter - openai/gpt-4o';
+  Items[2].Name := 'broken'; Items[2].Key := 'nope';
+  Items[2].Usable := False;
+  Items[2].Summary := 'nope - no adapter (unusable)';
+  M.SetItems(Items);
+  Wrap := Centre(M, AW, AH);
+  try
+    Wrap.Render(S);
+  finally
+    Wrap.Free;
+  end;
+end;
+
+procedure PaintMcp(const S: ISurface; ATheme: TTheme; AW, AH: Integer);
+var
+  Wrap: TContainer;
+  M: TMcpModal;
+  Rows: TMcpRowStatusArray;
+begin
+  M := TMcpModal.Create(ATheme);
+  SetLength(Rows, 3);
+  Rows[0].Key := 'github'; Rows[0].LabelText := 'GitHub';
+  Rows[0].Description := 'Issues and PRs'; Rows[0].Scope := msGlobal;
+  Rows[0].Transport := mtStdio; Rows[0].Connection := mcConnected;
+  Rows[0].Enabled := True; Rows[0].Active := True;
+  Rows[1].Key := 'playwright'; Rows[1].LabelText := 'Playwright';
+  Rows[1].Description := 'Browser automation'; Rows[1].Scope := msWorkspace;
+  Rows[1].Transport := mtHttp; Rows[1].Connection := mcUnknown;
+  Rows[1].Enabled := True;
+  Rows[2].Key := 'internal'; Rows[2].Scope := msGlobal;
+  Rows[2].Transport := mtStdio; Rows[2].Connection := mcDisconnected;
+  Rows[2].Enabled := False;
+  Rows[2].Error := 'connect failed: connection refused';
+  M.SetRows(Rows);
+  Wrap := Centre(M, AW, AH);
+  try
+    Wrap.Render(S);
+  finally
+    Wrap.Free;
+  end;
+end;
+
+procedure PaintSessions(const S: ISurface; ATheme: TTheme; AW, AH: Integer);
+var
+  Wrap: TContainer;
+  M: TSessionsModal;
+  Rows: TSessionViewRowArray;
+begin
+  M := TSessionsModal.Create(ATheme);
+  SetLength(Rows, 3);
+  Rows[0].Id := '4830c2f17d9c'; Rows[0].Title := 'Fix the login redirect';
+  Rows[0].Keywords := nil; Rows[0].Pinned := True;
+  Rows[1].Id := '9ba95d98ac9d'; Rows[1].Title := 'Docs sweep';
+  Rows[1].Keywords := nil;
+  Rows[2].Id := '0a1b2c3d4e5f'; Rows[2].Title := 'A very long session title that must be truncated somewhere near the right edge';
+  Rows[2].Keywords := nil;
+  M.SetRows(Rows);
+  Wrap := Centre(M, AW, AH);
+  try
+    Wrap.Render(S);
+  finally
+    Wrap.Free;
+  end;
+end;
+
+procedure PaintSkill(const S: ISurface; ATheme: TTheme; AW, AH: Integer);
+var
+  Wrap: TContainer;
+  M: TSkillModal;
+  D: TSkillDetail;
+begin
+  M := TSkillModal.Create(ATheme);
+  D := Default(TSkillDetail);
+  D.Key := 'pdf-tools'; D.Name := 'pdf-tools';
+  D.Description := 'Fill, merge and split PDF documents.';
+  D.License := 'MIT';
+  D.Compatibility := 'harness 1.x';
+  D.AllowedTools := 'bash, read';
+  D.Location := '~/.hildi/skills/pdf-tools';
+  D.Resources := nil;
+  D.Body := 'Use this skill when the operator asks about a PDF.';
+  M.SetDetail(D);
+  Wrap := Centre(M, AW, AH);
+  try
+    Wrap.Render(S);
+  finally
+    Wrap.Free;
+  end;
+end;
+
 { The chat panel alone - the shell the operator lives in. }
 procedure PaintChat(const S: ISurface; ATheme: TTheme; AW, AH: Integer);
 var
@@ -461,6 +602,16 @@ begin
     Result := @PaintChatWithAgent
   else if AName = 'blocks' then
     Result := @PaintBlocks
+  else if AName = 'agents' then
+    Result := @PaintAgents
+  else if AName = 'providers' then
+    Result := @PaintProviders
+  else if AName = 'mcp' then
+    Result := @PaintMcp
+  else if AName = 'sessions' then
+    Result := @PaintSessions
+  else if AName = 'skill' then
+    Result := @PaintSkill
   else
     Result := nil;
 end;
@@ -469,6 +620,7 @@ procedure Usage;
 begin
   writeln('usage: tui-shots <screen> <out.svg> [WxH]');
   writeln('screens: provider agent app app+agent blocks');
+  writeln('         agents providers mcp sessions skill');
   writeln('  WxH   drawing area in cells (default ', DefaultW, 'x', DefaultH, ')');
 end;
 

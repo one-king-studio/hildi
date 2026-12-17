@@ -296,7 +296,10 @@ end;
 
 destructor TProviderModal.Destroy;
 begin
-  FRows.Free;
+  { NO FRows.Free: the rows widget is the modal's CONTENT, and TModal.Destroy
+    frees FContent. Freeing it here as well was a double free - a bus error
+    the moment the dialog closed. Found by constructing the dialog for a
+    screenshot. }
   inherited Destroy;
 end;
 
