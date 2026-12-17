@@ -199,7 +199,12 @@ begin
   FForm.OnSubmit := OnFormSubmit;
   FForm.OnInvalid := OnFormInvalid;
 
-  inherited Create(ATheme, FForm, False);
+  { SCROLLABLE: a form taller than the dialog scrolls instead of clip-
+    ping. The bar only appears on overflow (smAuto) and sits on the right
+    border with its track hidden, so only the thick thumb shows - the
+    chat scrollbar's look. }
+  inherited Create(ATheme, FForm, True);
+  SetMaxWidth(FormMaxWidth);
   if AEditing then
     SetTitle('edit agent')
   else

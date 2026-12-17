@@ -657,12 +657,13 @@ begin
     F.Arrange(Rc(0, 0, 30, 6));
     M.SetScreenBg(FTheme.Bg);
     F.Render(M);
-    { The LABEL is on the field's first row... }
+    { The form PADS one row at the top (FormPadY), so the field's first row is 1.
+      The LABEL is there... }
     AssertTrue('the label is drawn',
-      Pos('name', string(UTF8Encode(M.RowText(0, 0, 30)))) > 0);
+      Pos('name', string(UTF8Encode(M.RowText(1, 0, 30)))) > 0);
     { ...and the VALUE on the row below it, not beside it. }
     AssertTrue('the value is on the control row',
-      Pos('hello', string(UTF8Encode(M.RowText(1, 0, 30)))) > 0);
+      Pos('hello', string(UTF8Encode(M.RowText(2, 0, 30)))) > 0);
   finally
     M.Free;
     F.Free;
@@ -679,13 +680,14 @@ begin
     A := TTextField.Create(F, 'a');
     B := TTextField.Create(F, 'b');
     F.Arrange(Rc(0, 0, 40, 9));
-    { Two rows each: label then control. }
-    AssertEquals('first field on row 0', 0, A.Bounds.Y);
+    { FormPadY puts the first field on row 1; two rows each; FieldGap=1 between. }
+    AssertEquals('first field on row 1', 1, A.Bounds.Y);
     AssertEquals('first field is two rows', 2, A.Bounds.H);
-    AssertEquals('second field on row 2', 2, B.Bounds.Y);
-    { Full width unless the LAYOUT constrains it - a field never narrows itself. }
-    AssertEquals('first field spans the form', 40, A.Bounds.W);
-    AssertEquals('second field spans the form', 40, B.Bounds.W);
+    AssertEquals('second field is one gap below', 4, B.Bounds.Y);
+    { The fields span the PADDED form: one column each side (FormPadX). }
+    AssertEquals('first field spans the padded form', 38, A.Bounds.W);
+    AssertEquals('second field spans the padded form', 38, B.Bounds.W);
+    AssertEquals('and starts one column in', 1, A.Bounds.X);
   finally
     F.Free;
   end;
@@ -809,15 +811,15 @@ begin
     { Closed: no list. }
     F.Render(M);
     AssertTrue('no list while closed',
-      Pos('beta', string(UTF8Encode(M.RowText(3, 0, 30)))) = 0);
+      Pos('beta', string(UTF8Encode(M.RowText(4, 0, 30)))) = 0);
     { Open: the items appear BELOW the control, drawn by the form as an overlay
       so the next field cannot paint through them. }
     P.Expanded := True;
     F.Render(M);
     AssertTrue('the first item is drawn',
-      Pos('alpha', string(UTF8Encode(M.RowText(2, 0, 30)))) > 0);
+      Pos('alpha', string(UTF8Encode(M.RowText(3, 0, 30)))) > 0);
     AssertTrue('and the second', 
-      Pos('beta', string(UTF8Encode(M.RowText(3, 0, 30)))) > 0);
+      Pos('beta', string(UTF8Encode(M.RowText(4, 0, 30)))) > 0);
   finally
     M.Free;
     F.Free;
@@ -1230,7 +1232,7 @@ begin
     F.Arrange(R);
     AssertEquals('the action is caption-sized, not form-wide',
       StringWidth('[ save ]'), A.Bounds.W);
-    AssertTrue('and still starts at the form edge', A.Bounds.X = 0);
+    AssertTrue('and still starts at the padded form edge', A.Bounds.X = 1);
   finally
     F.Free;
   end;

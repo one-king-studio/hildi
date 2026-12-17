@@ -348,12 +348,31 @@ function ParseOptFloat(const AText: string; out AValue: Double;
 function ParseOptInt(const AText: string; out AValue: Integer;
   out AHas: Boolean): Boolean;
 
+const
+  { The widest a form may be, in cells. Exported because a dialog puts its frame
+    around the form and has to clamp the MODAL to the same number - the form
+    cannot do it alone. A form is a column of short values; across a wide
+    terminal it reads as a spreadsheet. }
+  FormMaxWidth = 56;
+
 implementation
 
 const
   { A label row and a control row. The control is what the operator types into;
     the label is chrome above it. }
   FieldRows = 2;
+
+  { A blank row between one label/control pair and the next. Without it the
+    controls sit back to back and the form reads as one grey stripe. }
+  FieldGap = 1;
+
+  { The form's own margin inside whatever rect it is given: the modal's inner
+    rect reaches the border column (so a scrollbar can sit on it), and a field
+    painted to that column overwrites the frame. One column each side, one row
+    at the top. }
+  FormPadX = 1;
+  FormPadY = 1;
+
 
 { A '.' decimal separator regardless of locale. On a comma-decimal locale the
   default settings make StrToFloat('0.2') fail or read as 2, so a value typed
@@ -532,9 +551,12 @@ begin
   if (ARect.W <= 0) or (FLabel = '') then
     Exit;
   T := UnicodeString(FLabel);
-  { DIM: the label is chrome, the value is the content. }
+  { DIM: the label is chrome, the value is the content. ON THE FORM'S OWN
+    BACKGROUND: Theme.Muted carries sfScreenBg, so on the raised card the label
+    cells punched a dark hole in the form's background - the label did not
+    match the surface it was printed on. }
   C := Default(TCell);
-  C.Attr := FForm.Theme.Muted;
+  C.Attr := OnBg(FForm.Theme.Muted, FForm.Theme.RaisedBg);
   for I := 1 to Length(T) do
   begin
     if I > ARect.W then
@@ -577,6 +599,10 @@ begin
     blinks while another has focus tells the operator the wrong thing about where
     typing will land. }
   FEdit.Active := False;
+  { ON THE SUNKEN WELL, not the screen background: the edit carries
+    Theme.Text with sfScreenBg, so its text cells punched the screen colour
+    through the inset well the field is drawn on. }
+  FEdit.Attr := OnBg(AForm.Theme.Text, AForm.Theme.SunkenBg);
   FRequired := False;
   FPlaceholder := '';
 end;
@@ -1001,6 +1027,8 @@ begin
   FEdit := TTextEdit.Create(wmWord);
   { Inert until focused: one caret on screen. }
   FEdit.Active := False;
+  { Same as the text field: the textarea sits on the sunken well too. }
+  FEdit.Attr := OnBg(AForm.Theme.Text, AForm.Theme.SunkenBg);
   FRows := 3;
   FRequired := False;
 end;
@@ -1419,18 +1447,29 @@ var
   I: Integer;
 begin
   Result := Default(TSize);
+  { The form is at most FormMaxWidth wide (and never wider than what it is
+    given), then padded on both sides. A column of short values does not want a
+    94-column dialog. }
   Result.W := AAvail.W;
-  { TWO rows per field - a dimmed label above an inset control - plus one for a
-    form-level message line. }
-  Result.H := 1;
+  if Result.W > FormMaxWidth then
+    Result.W := FormMaxWidth;
+  { ONE row per gap between pairs, one at the top, and one for a form-level
+    message line. Measure and Arrange share these constants or they disagree -
+    the bug this file already records. }
+  Result.H := FormPadY + 1;
   for I := 0 to High(FFields) do
+  begin
     Inc(Result.H, FieldHeight(I, AAvail));
+    if I < High(FFields) then
+      Inc(Result.H, FieldGap);
+  end;
 end;
 
 procedure TForm.Arrange(const ABounds: TRect);
 var
   I, Y, Want: Integer;
   Avail: TSize;
+  X, W: Integer;
 begin
   inherited Arrange(ABounds);
   { THE FIRST FIELD IS FOCUSED from the first layout. Before this no field was
@@ -1442,20 +1481,27 @@ begin
     FFocused := 0;
     FFields[0].Focused := True;
   end;
-  { Full width, two rows each, in registration order - the order the operator
-    sees. A field is never narrower than the form: a constrained field is a
-    LAYOUT decision, and v1 has one column. }
-  Y := ABounds.Y;
+  { Full width, in registration order - the order the operator sees. The form
+    PADS ITSELF: the modal's inner rect reaches the border column, so a field
+    painted to that column overwrites the frame. One column each side, one row
+    at the top. }
+  X := ABounds.X + FormPadX;
+  W := ABounds.W - 2 * FormPadX;
+  if W < 1 then
+    W := 1;
+  Y := ABounds.Y + FormPadY;
   for I := 0 to High(FFields) do
   begin
     { Each field says how tall it is - a textarea is taller than a text field,
       and the form must not assume one height. }
     Avail := Default(TSize);
-    Avail.W := ABounds.W;
+    Avail.W := W;
     Avail.H := ABounds.H;
     Want := FieldHeight(I, Avail);
-    FFields[I].Arrange(Rc(ABounds.X, Y, ABounds.W, Want));
+    FFields[I].Arrange(Rc(X, Y, W, Want));
     Inc(Y, Want);
+    if I < High(FFields) then
+      Inc(Y, FieldGap);
   end;
 end;
 

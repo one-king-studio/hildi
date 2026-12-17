@@ -76,6 +76,7 @@ type
     FContent: TWidget;
     FScroll: TScrollContainer;
     FScrollable: Boolean;
+    FMaxWidth: Integer;
     { The footer's clickable segments: one per 'key action' group, with the
       screen X each was drawn at. Built during Render, because the position is
       only known once the frame is laid out. }
@@ -116,6 +117,11 @@ type
     { The footer CTA: two-tone, split on ' middle-dot ' by the shared HintSpans
       walker. Empty means no footer and a plain bottom border. }
     procedure SetFooter(const AText: string);
+    { A ceiling on the dialog's width, in cells (0 = no ceiling). A form is a
+      column of short values; stretched across a wide terminal it reads as a
+      spreadsheet. Only dialogs that want it set this. }
+    procedure SetMaxWidth(AValue: Integer);
+    property MaxWidth: Integer read FMaxWidth write SetMaxWidth;
     { How many CTA pairs the last SetFooter produced. Introspection, not
       decoration: a dialog's footer is split by the SAME rule the click path
       uses, so asserting the count per call site is the only way to catch a
@@ -142,6 +148,7 @@ begin
   FFooterActions := nil;
   FContent := AContent;
   FScrollable := AScrollable;
+  FMaxWidth := 0;
   if (FContent <> nil) and FScrollable then
     FScroll := TScrollContainer.Create(FContent, smAuto, smNever)
   else
@@ -322,6 +329,8 @@ begin
   Result.W := AAvail.W - 6;
   if Result.W < ModalMinWidth then
     Result.W := AAvail.W;
+  if (FMaxWidth > 0) and (Result.W > FMaxWidth) then
+    Result.W := FMaxWidth;
 
   { Capped, so the transcript shows behind it: at most 80% of the screen. }
   Cap := (AAvail.H * ModalMaxHeightPercent) div 100;
@@ -564,6 +573,11 @@ begin
     Result := FContent.CopySelection(S)
   else
     Result := False;
+end;
+
+procedure TModal.SetMaxWidth(AValue: Integer);
+begin
+  FMaxWidth := AValue;
 end;
 
 end.
