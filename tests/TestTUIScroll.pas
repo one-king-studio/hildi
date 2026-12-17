@@ -41,6 +41,7 @@ type
     procedure TestScrollbarDragScrolls;
     procedure TestHiddenTrackLeavesWhatIsBehind;
     procedure TestClickInsideViewportReachesChild;
+    procedure TestContainerMeasuresItsChild;
   end;
 
 implementation
@@ -351,6 +352,27 @@ begin
     AssertFalse('click outside the viewport is not forwarded',
       C.HandleEvent(MouseEvent(50, 50, mbLeft)));
     AssertEquals('child saw nothing more', 1, Probe.MouseHits);
+  finally
+    C.Free;
+  end;
+end;
+
+procedure TTuiScrollTest.TestContainerMeasuresItsChild;
+var
+  C: TScrollContainer;
+  Avail: TSize;
+begin
+  { A dialog that wraps its content in a scroll container sizes itself to what
+    the content WANTS (then clamps), and the bar appears when the viewport is
+    shorter than that. Without a Measure the container reported 0x0 and a
+    scrolling dialog collapsed to its minimum. }
+  C := TScrollContainer.Create(TScrollProbe.Create(10, 40), smAuto, smNever);
+  try
+    Avail := Default(TSize);
+    Avail.W := 80;
+    Avail.H := 24;
+    AssertEquals('the child width is reported', 10, C.Measure(Avail).W);
+    AssertEquals('the child height is reported', 40, C.Measure(Avail).H);
   finally
     C.Free;
   end;

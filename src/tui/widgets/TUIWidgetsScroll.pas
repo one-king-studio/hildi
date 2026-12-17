@@ -74,6 +74,11 @@ type
     function MaxScrollX: Integer;
     function HandleEvent(const E: TInputEvent): Boolean; override;
     function CopySelection(const S: ISurface): Boolean; override;
+    { The child's own measure: a dialog that wraps its content in a scroll
+      container still sizes itself to what the content WANTS, and then the bar
+      appears when the viewport is shorter than that. Without this the container
+      measures 0x0 and the dialog collapses to its minimum. }
+    function Measure(const AAvail: TSize): TSize; override;
     procedure Arrange(const ABounds: TRect); override;
     procedure Render(const S: ISurface); override;
     property ScrollX: Integer read FScrollX write SetScrollX;
@@ -401,45 +406,28 @@ begin
   end;
   if E.Kind = ikKey then
   begin
+    { THE CHILD FIRST. A form uses Up/Down to move focus and a text field uses
+      Home/End for its caret, so a container that took those keys before asking
+      would make a scrolling form unfocusable. The child gets the first refusal;
+      what it does not want scrolls. }
+    if (FChild <> nil) and FChild.HandleEvent(E) then
+      Exit(True);
     PageStep := FViewport.H;
     if PageStep < 1 then
       PageStep := 1;
     case E.Key.Kind of
-      kkUp:
-        begin
-          ScrollBy(0, -1);
-          Result := True;
-        end;
-      kkDown:
-        begin
-          ScrollBy(0, 1);
-          Result := True;
-        end;
-      kkPageUp:
-        begin
-          ScrollBy(0, -PageStep);
-          Result := True;
-        end;
-      kkPageDown:
-        begin
-          ScrollBy(0, PageStep);
-          Result := True;
-        end;
-      kkHome:
-        begin
-          ScrollTo(0, 0);
-          Result := True;
-        end;
-      kkEnd:
-        begin
-          ScrollTo(0, MaxScrollY);
-          Result := True;
-        end;
+      kkUp: begin ScrollBy(0, -1); Exit(True); end;
+      kkDown: begin ScrollBy(0, 1); Exit(True); end;
+      kkPageUp: begin ScrollBy(0, -PageStep); Exit(True); end;
+      kkPageDown: begin ScrollBy(0, PageStep); Exit(True); end;
+      kkHome: begin ScrollTo(0, 0); Exit(True); end;
+      kkEnd: begin ScrollTo(0, MaxScrollY); Exit(True); end;
     else
       ;
     end;
+    Exit(False);
   end;
-  if not Result and (FChild <> nil) then
+  if (FChild <> nil) then
     Result := FChild.HandleEvent(E);
 end;
 
@@ -451,6 +439,15 @@ begin
     Result := FChild.CopySelection(S)
   else
     Result := False;
+end;
+
+function TScrollContainer.Measure(const AAvail: TSize): TSize;
+begin
+  Result := Default(TSize);
+  if FChild = nil then
+    Exit;
+  { The FULL content size, not the viewport: the caller clamps it. }
+  Result := FChild.Measure(AAvail);
 end;
 
 procedure TScrollContainer.Arrange(const ABounds: TRect);
