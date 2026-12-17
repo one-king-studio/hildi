@@ -301,6 +301,8 @@ begin
 end;
 
 procedure TApprovalModal.EnsureLayout(AWidth: Integer);
+var
+  View: Integer;
 begin
   if (FAsk.Script = '') or (AWidth < 1) then
   begin
@@ -318,14 +320,25 @@ begin
   FScroll := 0;
   { Open on the command being approved: a long command must not hide the
     segment the ask is about. The focus row is a SCRIPT row, which sits below
-    the summary lines inside the band. }
+    the summary lines inside the band.
+
+    CLAMPED HERE, against the script rows this layout just produced - NOT via
+    ScrollBy, which clamps against FBandContent, and BodyRowsInfo has not set
+    that yet. ScrollBy(0) here silently zeroed FScroll and the band always
+    opened at the top. }
   if FFocusRow >= 0 then
   begin
-    FScroll := FFocusRow - (MaxScriptRows div 2);
+    View := MaxScriptRows;
+    if Length(FScriptRows) < View then
+      View := Length(FScriptRows);
+    if View < 1 then
+      View := 1;
+    FScroll := FFocusRow - (View div 2);
+    if FScroll > Length(FScriptRows) - View then
+      FScroll := Length(FScriptRows) - View;
     if FScroll < 0 then
       FScroll := 0;
   end;
-  ScrollBy(0);
 end;
 function TApprovalModal.SummaryLines(AWidth: Integer): TUnicodeLines;
 begin
@@ -638,6 +651,10 @@ begin
   if FBandView < 1 then
     FBandView := 1;
   ABandRows := FBandView;
+  { Now that the band view is known, clamp the scroll window to it (the
+    focus-open position from EnsureLayout may be past the end for a short
+    script). }
+  ScrollBy(0);
 
   { The layout, top to bottom:
       reason lines          <- the first thing the operator reads

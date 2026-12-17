@@ -451,35 +451,129 @@ end;
 { The approval dialog: reason, the command on the sunken band, options, scope
   and the fixed footer. A long command shows the FIXED-height band and its
   scroll window. }
-procedure PaintApproval(const S: ISurface; ATheme: TTheme; AW, AH: Integer);
+{ --- approval cases ----------------------------------------------------- }
+
+procedure MakeApprovalAsk(const AReason, AWorkDir, AScript, AFocus: string;
+  AOptions: Integer; out AAsk: TApprovalAsk; out AFocusStart, AFocusLen: Integer);
+begin
+  AAsk := Default(TApprovalAsk);
+  AAsk.Reason := AReason;
+  AAsk.WorkDir := AWorkDir;
+  AAsk.Script := AScript;
+  AAsk.Summary := 'run a command';
+  AFocusStart := 0;
+  AFocusLen := 0;
+  if AFocus <> '' then
+  begin
+    AFocusStart := Pos(AFocus, AScript);
+    AFocusLen := Length(AFocus);
+  end;
+  SetLength(AAsk.Options, AOptions);
+  if AOptions > 0 then
+  begin
+    AAsk.Options[0].Key := 'once';  AAsk.Options[0].Caption := 'allow once';
+  end;
+  if AOptions > 1 then
+  begin
+    AAsk.Options[1].Key := 'exact'; AAsk.Options[1].Caption := 'always this exact command';
+  end;
+  if AOptions > 2 then
+  begin
+    AAsk.Options[2].Key := 'any';   AAsk.Options[2].Caption := 'always command with any arguments';
+  end;
+  if AOptions > 3 then
+  begin
+    AAsk.Options[3].Key := 'deny';  AAsk.Options[3].Caption := 'deny and stop';
+  end;
+end;
+
+procedure PaintApprovalWith(const S: ISurface; ATheme: TTheme; AW, AH: Integer;
+  const AAsk: TApprovalAsk; AFocusStart, AFocusLen: Integer);
 var
   Wrap: TContainer;
   M: TApprovalModal;
-  Ask: TApprovalAsk;
-  I: Integer;
-  Script: string;
+  A: TApprovalAsk;
 begin
-  Ask := Default(TApprovalAsk);
-  Script := '';
-  Ask.Reason := 'free space before the deploy';
-  Ask.WorkDir := '/tmp';
-  for I := 0 to 11 do
-    Script := Script + 'rm -rf build/cache-' + IntToStr(I) + ' && '#10;
-  Script := Script + 'rm -rf build/';
-  Ask.Script := Script;
-  Ask.FocusStart := Length(Script) - Length('rm -rf build/') + 1;
-  Ask.FocusLen := Length('rm -rf build/');
-  SetLength(Ask.Options, 3);
-  Ask.Options[0].Key := 'once';   Ask.Options[0].Caption := 'allow once';
-  Ask.Options[1].Key := 'exact';  Ask.Options[1].Caption := 'always this exact command';
-  Ask.Options[2].Key := 'any';    Ask.Options[2].Caption := 'always command with any arguments';
-  M := TApprovalModal.Create(Ask, ATheme);
+  A := AAsk;
+  A.FocusStart := AFocusStart;
+  A.FocusLen := AFocusLen;
+  M := TApprovalModal.Create(A, ATheme);
   Wrap := Centre(M, AW, AH);
   try
     Wrap.Render(S);
   finally
     Wrap.Free;
   end;
+end;
+
+{ THE COMMON CASE: a short command, one reason, no wdir. Every band row is
+  content - the band resized to the single command line. }
+procedure PaintApproval(const S: ISurface; ATheme: TTheme; AW, AH: Integer);
+var
+  Ask: TApprovalAsk;
+  FS, FL: Integer;
+begin
+  MakeApprovalAsk('free space before the deploy', '', 'rm -rf build/',
+    'rm -rf build/', 3, Ask, FS, FL);
+  PaintApprovalWith(S, ATheme, AW, AH, Ask, FS, FL);
+end;
+
+{ A LONG command: the band is capped at MaxScriptRows and scrolls on its own
+  bar, opened on the highlighted segment. The dialog did NOT grow. }
+procedure PaintApprovalLong(const S: ISurface; ATheme: TTheme; AW, AH: Integer);
+var
+  Ask: TApprovalAsk;
+  FS, FL, I: Integer;
+  Script: string;
+begin
+  Script := '';
+  for I := 0 to 11 do
+    Script := Script + 'rm -rf build/cache-' + IntToStr(I) + ' && '#10;
+  Script := Script + 'rm -rf build/';
+  MakeApprovalAsk('free space before the deploy', '/tmp', Script,
+    'rm -rf build/', 3, Ask, FS, FL);
+  PaintApprovalWith(S, ATheme, AW, AH, Ask, FS, FL);
+end;
+
+{ A VERY LONG command with the focus deep inside: the band scrolls TO the
+  segment being approved. }
+procedure PaintApprovalDeepFocus(const S: ISurface; ATheme: TTheme;
+  AW, AH: Integer);
+var
+  Ask: TApprovalAsk;
+  FS, FL, I: Integer;
+  Script: string;
+begin
+  Script := '';
+  for I := 0 to 39 do
+    Script := Script + 'echo step-' + IntToStr(I) + ' && '#10;
+  Script := Script + 'rm -rf /tmp/scratch';
+  MakeApprovalAsk('the last step writes outside the workspace', '/tmp', Script,
+    'rm -rf /tmp/scratch', 3, Ask, FS, FL);
+  PaintApprovalWith(S, ATheme, AW, AH, Ask, FS, FL);
+end;
+
+{ NO REASON (an older producer): the placeholder stands on the first line. }
+procedure PaintApprovalNoReason(const S: ISurface; ATheme: TTheme;
+  AW, AH: Integer);
+var
+  Ask: TApprovalAsk;
+  FS, FL: Integer;
+begin
+  MakeApprovalAsk('', '', 'git status', 'git status', 2, Ask, FS, FL);
+  PaintApprovalWith(S, ATheme, AW, AH, Ask, FS, FL);
+end;
+
+{ ZERO OPTIONS: a denial-only ask. }
+procedure PaintApprovalNoOptions(const S: ISurface; ATheme: TTheme;
+  AW, AH: Integer);
+var
+  Ask: TApprovalAsk;
+  FS, FL: Integer;
+begin
+  MakeApprovalAsk('this command is refused', '', 'rm -rf /', 'rm -rf /', 0,
+    Ask, FS, FL);
+  PaintApprovalWith(S, ATheme, AW, AH, Ask, FS, FL);
 end;
 
 { The chat panel alone - the shell the operator lives in. }
@@ -685,6 +779,14 @@ begin
     Result := @PaintHistory
   else if AName = 'approval' then
     Result := @PaintApproval
+  else if AName = 'approval-long' then
+    Result := @PaintApprovalLong
+  else if AName = 'approval-deep' then
+    Result := @PaintApprovalDeepFocus
+  else if AName = 'approval-noreason' then
+    Result := @PaintApprovalNoReason
+  else if AName = 'approval-nooptions' then
+    Result := @PaintApprovalNoOptions
   else
     Result := nil;
 end;
@@ -693,7 +795,9 @@ procedure Usage;
 begin
   writeln('usage: tui-shots <screen> <out.svg> [WxH]');
   writeln('screens: provider agent app app+agent blocks');
-  writeln('         agents providers mcp sessions skill history approval');
+  writeln('         agents providers mcp sessions skill history');
+  writeln('         approval approval-long approval-deep approval-noreason');
+  writeln('         approval-nooptions');
   writeln('  WxH   drawing area in cells (default ', DefaultW, 'x', DefaultH, ')');
 end;
 
