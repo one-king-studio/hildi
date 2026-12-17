@@ -156,6 +156,14 @@ type
     procedure TestErrorText;
     procedure TestIsRetryable;
     procedure TestOperatorPhrase;
+    { The UTF-8 guard at the JSON boundary: a tool result is UNTRUSTED BYTES,
+      and one bad byte used to wedge a whole session with
+      'Invalid JSON: invalid unicode code point'. }
+    procedure TestSanitizeLeavesValidUtf8Alone;
+    procedure TestSanitizeReplacesALoneContinuationByte;
+    procedure TestSanitizeReplacesATruncatedSequence;
+    procedure TestSanitizeReplacesAnOverlongEncoding;
+    procedure TestARequestBodyWithABadToolResultStaysValidJson;
   end;
 
 implementation
@@ -2062,6 +2070,98 @@ begin
   AssertEquals('rate limit', 'rate limited', OperatorPhrase(leRateLimit));
   AssertEquals('auth', 'authentication failed', OperatorPhrase(leAuth));
   AssertEquals('provider', 'provider error', OperatorPhrase(leProvider));
+end;
+
+procedure TLLMClientTest.TestSanitizeLeavesValidUtf8Alone;
+begin
+  AssertEquals('ascii untouched', 'hello', SanitizeUtf8('hello'));
+  AssertEquals('valid 2-byte', #$C2#$B7, SanitizeUtf8(#$C2#$B7));         // ·
+  AssertEquals('valid 3-byte', #$E2#$96#$91, SanitizeUtf8(#$E2#$96#$91)); // ░
+  AssertEquals('valid 4-byte', #$F0#$9F#$A6#$8E,
+    SanitizeUtf8(#$F0#$9F#$A6#$8E));                                     // 🦎
+  AssertEquals('empty', '', SanitizeUtf8(''));
+end;
+
+procedure TLLMClientTest.TestSanitizeReplacesALoneContinuationByte;
+var
+  S: string;
+begin
+  { The observed defect: half of `\xC2\xB7` - a lone 0xB7. }
+  S := SanitizeUtf8('a' + #$B7 + 'b');
+  AssertEquals('three bytes in, five out', 5, Length(S));
+  AssertEquals('a survives', 'a', S[1]);
+  AssertEquals('U+FFFD is EF BF BD', #$EF#$BF#$BD, Copy(S, 2, 3));
+  AssertEquals('b survives', 'b', S[5]);
+end;
+
+procedure TLLMClientTest.TestSanitizeReplacesATruncatedSequence;
+var
+  S: string;
+begin
+  { 0xE2 leads a 3-byte sequence; the continuation bytes are garbage. }
+  S := SanitizeUtf8(#$E2 + 'x');
+  AssertEquals('one replacement, then the x', 4, Length(S));
+  AssertEquals('replacement', #$EF#$BF#$BD, Copy(S, 1, 3));
+  AssertEquals('the following byte is not swallowed', 'x', S[4]);
+end;
+
+procedure TLLMClientTest.TestSanitizeReplacesAnOverlongEncoding;
+var
+  S: string;
+begin
+  { C0 80 is an overlong NUL - a decoder rejects it even though the shape
+    looks like a 2-byte sequence. }
+  S := SanitizeUtf8(#$C0#$80);
+  AssertEquals('two replacements', 6, Length(S));
+end;
+
+procedure TLLMClientTest.TestARequestBodyWithABadToolResultStaysValidJson;
+var
+  Fake: TFakeTransport;
+  Client: TLLMClient;
+  Res: TChatResult;
+  Err: TLLMError;
+  Body: string;
+  Req: TChatRequest;
+  M: TChatMessage;
+  Parsed: TJSONData;
+begin
+  { The whole point: a tool result with invalid UTF-8 must not break the body.
+    Before the fix this produced JSON the provider refused outright. }
+  Req := Default(TChatRequest);
+  M := Default(TChatMessage);
+  M.Role := crTool;
+  M.ToolCallId := 'call_1';
+  M.Content := 'before ' + #$B7 + ' after';
+  SetLength(Req.Messages, 1);
+  Req.Messages[0] := M;
+
+  Client := MakeClient(Fake, 'm', 'k');
+  try
+    Fake.AddChunk(FinishFrame('stop'));
+    Fake.AddChunk(DoneFrame);
+    AssertTrue('request sent', Client.Complete(Req, nil, Res, Err));
+    Body := Fake.LastBody;
+  finally
+    Client.Free;
+    Fake.Free;
+  end;
+
+  AssertTrue('the body is not empty', Body <> '');
+  Parsed := nil;
+  try
+    try
+      Parsed := GetJSON(Body);
+    except
+      on E: Exception do
+        Fail('the body is not valid JSON: ' + E.Message);
+    end;
+    AssertTrue('parses as an object', Parsed is TJSONObject);
+  finally
+    Parsed.Free;
+  end;
+  AssertTrue('the bad byte became a replacement',
+    Pos(#$EF#$BF#$BD, Body) > 0);
 end;
 
 initialization

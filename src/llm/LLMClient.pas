@@ -273,6 +273,22 @@ function ResolveLLMParams(var AConfig: TLLMConfig;
   out AError: string): Boolean;
 function RoleToString(ARole: TChatRole): string;
 
+{ Replace every byte that is not part of a valid UTF-8 sequence with U+FFFD.
+
+  TOOL RESULTS ARE UNTRUSTED BYTES. A shell pipeline can emit a lone 0xB7 (half
+  of `\xC2\xB7`) or cut a character mid-sequence, and that byte then goes into
+  the JSON body verbatim. The provider rejects the WHOLE request -
+  'Invalid JSON: invalid unicode code point' - so one bad byte from one tool
+  wedges a session permanently, because the message stays in the replayed
+  history and poisons every later turn. Observed in the wild: 10 messages across
+  3 sessions.
+
+  Applied at the JSON boundary, not on the way into the store: the stored bytes
+  are the honest record of what a tool produced, and repairing them on write
+  would hide the defect rather than survive it. U+FFFD is visible, which is the
+  point. }
+function SanitizeUtf8(const AText: string): string;
+
 { A failure's display text: the message, plus the cause after a colon when there
   is one. Pure, so the format is pinned without a surface, and shared by the TUI
   and the CLI so a failure reads the same everywhere. }
@@ -575,6 +591,82 @@ begin
   if Ok then
     AConfig := Cfg;
   Result := Ok;
+end;
+
+function SanitizeUtf8(const AText: string): string;
+var
+  I, N: Integer;
+  B: Byte;
+  Need: Integer;
+  Ok: Boolean;
+  J: Integer;
+begin
+  { A validating pass over raw bytes. Every well-formed sequence is copied
+    through untouched; anything that does not form one becomes U+FFFD
+    (EF BF BD), consuming ONE byte so a run of garbage yields a run of
+    replacements rather than swallowing the following text. }
+  Result := '';
+  if AText = '' then
+    Exit;
+  { UP TO 3x: every invalid byte becomes a 3-byte U+FFFD, so the output can be
+    longer than the input. Trimmed to N at the end. (Allocating exactly the
+    input length raised ERangeError the moment a bad byte was replaced.) }
+  SetLength(Result, Length(AText) * 3);
+  I := 1;
+  N := 0;
+  while I <= Length(AText) do
+  begin
+    B := Byte(AText[I]);
+    if B < $80 then
+    begin
+      Inc(N); Result[N] := AText[I]; Inc(I);
+      Continue;
+    end;
+
+    { How many continuation bytes should follow, and what is the legal range of
+      the lead byte? }
+    if (B and $E0) = $C0 then Need := 1
+    else if (B and $F0) = $E0 then Need := 2
+    else if (B and $F8) = $F0 then Need := 3
+    else Need := -1;                       // continuation byte or $F8..$FF first
+
+    Ok := (Need >= 0) and (I + Need <= Length(AText));
+    if Ok then
+      for J := 1 to Need do
+        if (Byte(AText[I + J]) and $C0) <> $80 then
+        begin
+          Ok := False;
+          Break;
+        end;
+
+    { Overlong / out-of-range guards the decoder would also reject. }
+    if Ok then
+    begin
+      case Need of
+        1: Ok := B >= $C2;                            // C0/C1 are overlong
+        2: Ok := (B <> $E0) or (Byte(AText[I+1]) >= $A0);
+        3: Ok := (B <> $F0) or (Byte(AText[I+1]) >= $90);
+      end;
+      if Ok and (Need = 3) and (B > $F4) then
+        Ok := False;                                  // above U+10FFFF
+    end;
+
+    if Ok then
+    begin
+      for J := 0 to Need do
+      begin
+        Inc(N); Result[N] := AText[I + J];
+      end;
+      Inc(I, Need + 1);
+    end
+    else
+    begin
+      Inc(N); Result[N] := #$EF; Inc(N); Result[N] := #$BF;
+      Inc(N); Result[N] := #$BD;
+      Inc(I);
+    end;
+  end;
+  SetLength(Result, N);
 end;
 
 function RoleToString(ARole: TChatRole): string;
@@ -1206,7 +1298,7 @@ begin
         string; the array form is only verified for Fireworks, so a text-only
         install must never be sent one. }
       if Length(ARequest.Messages[I].Attachments) = 0 then
-        MObj.Add('content', ARequest.Messages[I].Content)
+        MObj.Add('content', SanitizeUtf8(ARequest.Messages[I].Content))
       else
       begin
         { With attachments, `content` becomes an array that LEADS with the text
@@ -1216,7 +1308,7 @@ begin
 
         PartObj := TJSONObject.Create;
         PartObj.Add('type', 'text');
-        PartObj.Add('text', ARequest.Messages[I].Content);
+        PartObj.Add('text', SanitizeUtf8(ARequest.Messages[I].Content));
         PartsArr.Add(PartObj);
 
         for K := 0 to High(ARequest.Messages[I].Attachments) do
@@ -1264,7 +1356,8 @@ begin
         begin
           FnObj := TJSONObject.Create;
           FnObj.Add('name', ARequest.Messages[I].ToolCalls[J].Name);
-          FnObj.Add('arguments', ARequest.Messages[I].ToolCalls[J].Arguments);
+          FnObj.Add('arguments',
+            SanitizeUtf8(ARequest.Messages[I].ToolCalls[J].Arguments));
           TObj := TJSONObject.Create;
           TObj.Add('id', ARequest.Messages[I].ToolCalls[J].Id);
           TObj.Add('type', 'function');
