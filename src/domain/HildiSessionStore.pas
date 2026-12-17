@@ -83,11 +83,36 @@ end;
 
 function TSqliteConversationStore.CapToolResult(
   const ARec: TMessageRecord): string;
+var
+  Cut: Integer;
 begin
   Result := ARec.Content;
   if (FToolResultCap <= 0) or (Length(Result) <= FToolResultCap) then
     Exit;
-  Result := Copy(Result, 1, FToolResultCap) + LineEnding +
+
+  { SNAP TO A CODEPOINT BOUNDARY. `Copy` counts BYTES, so a cap that lands
+    inside a multi-byte character leaves a lone continuation byte - invalid
+    UTF-8 - and that byte used to reach the provider verbatim, which rejected
+    the whole request with 'Invalid JSON: invalid unicode code point' and
+    wedged the session permanently. SanitizeUtf8 now catches it on the way out,
+    but a cut that never splits a character is strictly better than one that
+    has to be repaired.
+
+    Walk back while the byte AFTER the cut is a continuation byte (10xxxxxx):
+    that byte belongs to the sequence the cut just split. A malformed tail is
+    left alone - SanitizeUtf8 is the backstop. }
+  Cut := FToolResultCap;
+  if Cut > Length(Result) then
+    Cut := Length(Result);
+  while (Cut > 0) and (Cut < Length(Result)) and
+        ((Byte(Result[Cut + 1]) and $C0) = $80) do
+    Dec(Cut);
+  { Never cut to nothing: a cap smaller than one character still yields the
+    marker, which is more use than an empty string. }
+  if Cut <= 0 then
+    Cut := FToolResultCap;
+
+  Result := Copy(Result, 1, Cut) + LineEnding +
     ToolResultTruncationMarker(ARec.Id, Length(ARec.Content));
 end;
 

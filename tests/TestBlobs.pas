@@ -103,6 +103,10 @@ type
     { The link that was missing: an attachment must survive the CONVERSATION
       STORE layer, not just the store beneath it. This is the restart test. }
     procedure TestConversationStorePersistsAttachments;
+    { A capped tool result must not be cut INSIDE a multi-byte character: the
+      lone continuation byte that leaves is invalid UTF-8, and it used to reach
+      the provider verbatim and wedge the session. }
+    procedure TestCappingAToolResultNeverSplitsACharacter;
     procedure TestReloadedAttachmentsHydrateToADataUri;
   end;
 
@@ -1240,6 +1244,69 @@ begin
   L := DefaultImageLimits;
   AssertTrue('ok', Optimize(TinyPng, L, Out_, Info, Ch, Err));
   AssertFalse('not changed: indexing would have made it BIGGER', Ch);
+end;
+
+procedure TBlobStoreTest.TestCappingAToolResultNeverSplitsACharacter;
+var
+  WsId: Integer;
+  SessionId: string;
+  E: TStoreError;
+  Msg: TChatMessage;
+  Convo: TSqliteConversationStore;
+  Rows: TChatMessageArray;
+  Body: string;
+  I, Bad: Integer;
+  Ch: Char;
+begin
+  { A cap of 5 on a string whose 5th byte falls INSIDE a 3-byte character
+    (░ = E2 96 91). Byte-based Copy would keep E2 96 and drop 91. }
+  AssertTrue('workspace', FStore.EnsureWorkspace('/tmp', WsId, E));
+  AssertTrue('session', FStore.CreateSession(WsId, SessionId, E));
+
+  Convo := TSqliteConversationStore.Create(FStore, SessionId, 0);
+  try
+    Convo.ToolResultCap := 5;
+    Msg := Default(TChatMessage);
+    Msg.Role := crTool;
+    Msg.ToolCallId := 'call_1';
+    Msg.Content := 'abcd' + #$E2#$96#$91 + 'tail';
+    Convo.Append(Msg);
+    Rows := Convo.Messages;
+  finally
+    Convo.Free;
+  end;
+
+  AssertEquals('one message back', 1, Length(Rows));
+  Body := Rows[0].Content;
+  { The cut walked back to 4 - BEFORE the character - so the whole of it is
+    gone. (Not a length comparison: the truncation marker makes the result
+    LONGER than the input, which is why the first version of this test failed.) }
+  AssertEquals('the split character is entirely absent', 0, Pos(#$E2#$96#$91, Body));
+  AssertEquals('and no stray lead byte', 0, Pos(#$E2, Body));
+  AssertEquals('the text before the cut survives', 'abcd', Copy(Body, 1, 4));
+
+  { The precondition the provider cares about: every byte is valid UTF-8. This
+    is the assertion that would have caught the original defect. }
+  Bad := 0;
+  I := 1;
+  while I <= Length(Body) do
+  begin
+    Ch := Body[I];
+    if (Byte(Ch) and $80) = 0 then
+      Inc(I)
+    else if (Byte(Ch) and $E0) = $C0 then
+      Inc(I, 2)
+    else if (Byte(Ch) and $F0) = $E0 then
+      Inc(I, 3)
+    else if (Byte(Ch) and $F8) = $F0 then
+      Inc(I, 4)
+    else
+    begin
+      Inc(Bad);
+      Inc(I);
+    end;
+  end;
+  AssertEquals('no lone continuation bytes in the capped result', 0, Bad);
 end;
 
 initialization
