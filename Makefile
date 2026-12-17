@@ -752,7 +752,7 @@ shot: $(DEBUG_BIN)/tui-shots
 
 # The shots tool uses the app dialogs, which reach the store, so it links
 # sqlite - the same flags store-demo uses.
-$(DEBUG_BIN)/tui-shots: $(EXAMPLES)/tui_shots.pas $(LIB_SRCS) $(TUILIB_SRCS) $(MARKDOWN_SRCS) $(CHANGES_SRCS) $(SQLITE_AR) $(MBEDTLS_STAMP) $(TLS_SHIM_OBJ) $(CACERT_OBJ)
+$(DEBUG_BIN)/tui-shots: $(EXAMPLES)/tui_shots.pas $(EXAMPLES)/TUIRaster.pas $(EXAMPLES)/TUIAsciiFont.pas $(LIB_SRCS) $(TUILIB_SRCS) $(MARKDOWN_SRCS) $(CHANGES_SRCS) $(SQLITE_AR) $(MBEDTLS_STAMP) $(TLS_SHIM_OBJ) $(CACERT_OBJ)
 	@mkdir -p $(DEBUG_BIN) $(DBGUNITS)
 	$(FPC) $(FPCARGS) $(DEBUG) $(SQLITE_LDFLAGS) $(TLS_LDFLAGS) $(SYS_LDFLAGS) -Fu$(SRC) -Fu$(SRC)/app -Fu$(SRC)/domain -Fu$(SRC)/llm -Fu$(SRC)/tui/core -Fu$(SRC)/tui/terminal -Fu$(SRC)/fuzzy -Fu$(SRC)/tui/widgets -FU$(DBGUNITS) -FE$(DEBUG_BIN) -o$@ $<
 
