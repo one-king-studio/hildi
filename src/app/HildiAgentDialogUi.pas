@@ -253,6 +253,7 @@ begin
   FRows := TAgentRows.Create(ATheme);
   inherited Create(ATheme, FRows, False);
   SetTitle('agents');
+  SetMaxWidth(ListDialogMaxWidth);
   { 'enter edit', not 'enter activate': like /provider, this manages behaviours
     rather than switching them. Choosing which agent runs is /model's job, since
     an agent carries a model. }

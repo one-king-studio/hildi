@@ -150,6 +150,7 @@ begin
     selection, so it wants TModal's frame and fixed footer, not a container. }
   inherited Create(ATheme, nil, False);
   SetTitle('Sessions');
+  SetMaxWidth(ListDialogMaxWidth);
   { The footer table becomes the modal's key/action pairs, joined by the space
     runs the shared splitter understands - no punctuation on screen. }
   Footer := '';
@@ -274,6 +275,11 @@ begin
     the two inner pads. }
   if SessionsFooterWidth + 4 > Result.W then
     Result.W := SessionsFooterWidth + 4;
+  { The dialog's own ceiling still applies: this Measure does not call inherited,
+    so the clamp TModal.Measure does would otherwise be skipped - measured 90
+    wide against an 80 ceiling on a 160-column terminal. }
+  if (MaxWidth > 0) and (Result.W > MaxWidth) then
+    Result.W := MaxWidth;
   if Result.W > AAvail.W then
     Result.W := AAvail.W;
   Result.H := VisibleCount * RowHeight + SessionsChromeRows;

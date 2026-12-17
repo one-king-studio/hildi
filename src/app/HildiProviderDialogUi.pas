@@ -291,6 +291,7 @@ begin
     would also intercept the arrow keys the rows use. Same as TMcpModal. }
   inherited Create(ATheme, FRows, False);
   SetTitle('providers');
+  SetMaxWidth(ListDialogMaxWidth);
   RefreshFooter;
 end;
 

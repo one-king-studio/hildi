@@ -38,6 +38,11 @@ const
     point of a footer. }
   ModalFooterRows = 2;
   ModalMinWidth = 24;
+  { A ceiling for the LIST dialogs (agents, providers, MCP, sessions). They
+    have no content of their own to size against, so without a ceiling they
+    stretch to the terminal - measured 154 columns wide at 160. A list of short
+    names does not want that; a form has its own, smaller ceiling. }
+  ListDialogMaxWidth = 80;
   { The footer is inset from the right corner by this much. }
   ModalFooterPad = 1;
   { Spaces between CTA pairs. TApprovalModal uses three; there is no dot, which

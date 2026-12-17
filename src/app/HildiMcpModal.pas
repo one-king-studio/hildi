@@ -476,6 +476,7 @@ begin
     A scroll container would also intercept the arrow keys the rows use. }
   inherited Create(ATheme, FRows, False);
   SetTitle('MCP servers');
+  SetMaxWidth(ListDialogMaxWidth);
   RefreshFooter;
 end;
 
