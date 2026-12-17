@@ -497,6 +497,21 @@ function IsPrewrappedUserMessage(const AContent: string): Boolean;
   waits longer than this and a burst does not synchronise. }
 function RetryBackoffMs(AAttempt, ABaseMs, AMaxMs: Integer): Integer;
 
+{ Resolve the tool-call budget from the environment, for fields the caller left
+  at 0. Mirrors ResolveLLMParams: a value the caller set wins, then the env var,
+  then the default. A value that is present but not a positive integer is
+  REPORTED, never silently replaced - a typo must not become a limit nobody
+  asked for.
+
+  HILDI_SOFT_TOOL_LIMIT   nudge from here (default 30)
+  HILDI_HARD_TOOL_LIMIT   block the next round at/above this (default 50)
+  HILDI_TOOL_NOTICE_STEP  nudge interval (default 5)
+
+  A value <= 0 in the config resolves to the default, so this cannot express
+  "no limit"; see the note on ResolveToolLimits in the body. }
+function ResolveToolLimits(var AConfig: TAgentConfig;
+  out AError: string): Boolean;
+
 const
   { Tool-call budget: nudge from 30, lock down at 50, and end the turn on the
     next call after that. }
@@ -604,7 +619,7 @@ implementation
 
 uses
   DateUtils, fpjson, jsonparser, StrUtils,
-  HildiImages, HildiHash;
+  HildiImages, HildiHash, LLMEnv;
 
 type
   { Loop-private: the response accumulated across continuation requests. It is
@@ -1785,6 +1800,8 @@ end;
 
 constructor TAgentLoop.Create(AClient: TLLMClient; AStore: IConversationStore;
   ATools: TToolRegistry; const AConfig: TAgentConfig);
+var
+  ToolLimitError: string;
 begin
   inherited Create;
   FClient := AClient;
@@ -1797,6 +1814,12 @@ begin
     than 0. Without this the tail renders `used="0"` and the header graph reads
     empty until the first request of the new process completes. }
   FLastPromptTokens := FConfig.PriorPromptTokens;
+  { The environment may set the tool-call budget. Create has no failure
+    channel, so a malformed value leaves the fields at 0 and the defaults below
+    apply: a typo must not silently invent a limit, and it must not stop a
+    session from starting either. ResolveToolLimits is exported so a caller that
+    DOES have a channel (a test, the runtime) can report it properly. }
+  ResolveToolLimits(FConfig, ToolLimitError);
   if FConfig.SoftToolLimit <= 0 then
     FConfig.SoftToolLimit := DefaultSoftToolLimit;
   if FConfig.HardToolLimit <= 0 then
@@ -1866,6 +1889,52 @@ begin
     fixing. A few hundred tokens is the cheaper mistake. }
   Result := (Pos('<ambient', AContent) = 1) or (Pos('<handoff', AContent) = 1)
     or (Pos('<skill_content', AContent) = 1);
+end;
+
+{ Read one positive-integer env var into AValue when AValue is 0. Returns False
+  (with a reason) when a value is present but unusable. }
+function ResolveLimitVar(const AName: string; var AValue: Integer;
+  out AError: string): Boolean;
+var
+  Raw: string;
+  V: Integer;
+begin
+  Result := True;
+  if AValue > 0 then
+    Exit;                       // the caller set it; the environment does not win
+  Raw := Trim(GetEnvLegacy(AName));
+  if Raw = '' then
+    Exit;                       // absent is not an error; the default applies
+  V := StrToIntDef(Raw, -1);
+  if V <= 0 then
+  begin
+    AError := AName + ' must be a positive integer, got "' + Raw + '"';
+    Exit(False);
+  end;
+  AValue := V;
+end;
+
+function ResolveToolLimits(var AConfig: TAgentConfig;
+  out AError: string): Boolean;
+begin
+  AError := '';
+  if not ResolveLimitVar('HILDI_SOFT_TOOL_LIMIT', AConfig.SoftToolLimit, AError) then
+    Exit(False);
+  if not ResolveLimitVar('HILDI_HARD_TOOL_LIMIT', AConfig.HardToolLimit, AError) then
+    Exit(False);
+  if not ResolveLimitVar('HILDI_TOOL_NOTICE_STEP', AConfig.ToolNoticeStep, AError) then
+    Exit(False);
+  { A soft limit at or above the hard one means the model is never nudged
+    before it is cut off - almost certainly not what was meant. }
+  if (AConfig.SoftToolLimit > 0) and (AConfig.HardToolLimit > 0) and
+     (AConfig.SoftToolLimit >= AConfig.HardToolLimit) then
+  begin
+    AError := Format('HILDI_SOFT_TOOL_LIMIT (%d) must be below ' +
+      'HILDI_HARD_TOOL_LIMIT (%d)',
+      [AConfig.SoftToolLimit, AConfig.HardToolLimit]);
+    Exit(False);
+  end;
+  Result := True;
 end;
 
 function RetryBackoffMs(AAttempt, ABaseMs, AMaxMs: Integer): Integer;

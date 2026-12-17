@@ -6,7 +6,7 @@ unit TestAgent;
 interface
 
 uses
-  Classes, SysUtils, SyncObjs, fpcunit, testregistry, fpjson, jsonparser,
+  Classes, SysUtils, SyncObjs, ctypes, fpcunit, testregistry, fpjson, jsonparser,
   AsyncScheduler, AsyncConcurrency,
   LLMClient, HildiAgent, HildiSession, HildiWrap,
   LLMFakes;
@@ -354,6 +354,13 @@ type
     procedure TestTailRidesOnlyTheNewestMessage;
     procedure TestTailConvergesAcrossTurns;
     procedure TestRetryBackoffIsExponentialAndCapped;
+    { The tool-call budget is set by the environment when the caller leaves it
+      at 0: HILDI_SOFT_TOOL_LIMIT / HILDI_HARD_TOOL_LIMIT /
+      HILDI_TOOL_NOTICE_STEP. These pin the resolution, not the limiting. }
+    procedure TestToolLimitsComeFromTheEnvironment;
+    procedure TestAnExplicitConfigBeatsTheEnvironment;
+    procedure TestAMalformedLimitIsReportedNotIgnored;
+    procedure TestASoftLimitAtOrAboveTheHardOneIsRefused;
     procedure TestRetryOnNetworkThenSucceed;
     procedure TestRetryExhaustionReportsAttempts;
     procedure TestRetryDisabledWhenNegative;
@@ -393,6 +400,24 @@ type
   end;
 
 implementation
+
+{ A local helper: TestLLM has one, but it is not shared. }
+{$ifdef unix}
+function c_setenv(name, value: PAnsiChar; overwrite: cint): cint; cdecl;
+  external 'c' name 'setenv';
+function c_unsetenv(name: PAnsiChar): cint; cdecl; external 'c' name 'unsetenv';
+{$endif}
+
+procedure SetEnv(const AName, AValue: string);
+begin
+  {$ifdef unix}
+  if AValue = '' then
+    c_unsetenv(PAnsiChar(AnsiString(AName)))
+  else
+    c_setenv(PAnsiChar(AnsiString(AName)), PAnsiChar(AnsiString(AValue)), 1);
+  {$endif}
+end;
+
 
 { TTextSink }
 
@@ -3671,6 +3696,87 @@ begin
   AssertTrue('the body follows the tool result', SkillAt > ToolAt);
   AssertEquals('one skill append', 1, Rec.SkillAppends);
 end;
+{ --- the tool-call budget from the environment ---------------------------- }
+
+procedure TAgentLoopTest.TestToolLimitsComeFromTheEnvironment;
+var
+  Cfg: TAgentConfig;
+  Err: string;
+begin
+  Err := '';
+  Cfg := Default(TAgentConfig);
+  SetEnv('HILDI_SOFT_TOOL_LIMIT', '10');
+  SetEnv('HILDI_HARD_TOOL_LIMIT', '20');
+  SetEnv('HILDI_TOOL_NOTICE_STEP', '2');
+  try
+    AssertTrue('resolved: ' + Err, ResolveToolLimits(Cfg, Err));
+    AssertEquals('soft', 10, Cfg.SoftToolLimit);
+    AssertEquals('hard', 20, Cfg.HardToolLimit);
+    AssertEquals('step', 2, Cfg.ToolNoticeStep);
+  finally
+    SetEnv('HILDI_SOFT_TOOL_LIMIT', '');
+    SetEnv('HILDI_HARD_TOOL_LIMIT', '');
+    SetEnv('HILDI_TOOL_NOTICE_STEP', '');
+  end;
+end;
+
+procedure TAgentLoopTest.TestAnExplicitConfigBeatsTheEnvironment;
+var
+  Cfg: TAgentConfig;
+  Err: string;
+begin
+  Err := '';
+  { A caller that set a limit keeps it: the environment fills gaps, it does not
+    override a decision. }
+  Cfg := Default(TAgentConfig);
+  Cfg.SoftToolLimit := 7;
+  Cfg.HardToolLimit := 9;
+  SetEnv('HILDI_SOFT_TOOL_LIMIT', '100');
+  SetEnv('HILDI_HARD_TOOL_LIMIT', '200');
+  try
+    AssertTrue('resolved: ' + Err, ResolveToolLimits(Cfg, Err));
+    AssertEquals('soft kept', 7, Cfg.SoftToolLimit);
+    AssertEquals('hard kept', 9, Cfg.HardToolLimit);
+  finally
+    SetEnv('HILDI_SOFT_TOOL_LIMIT', '');
+    SetEnv('HILDI_HARD_TOOL_LIMIT', '');
+  end;
+end;
+
+procedure TAgentLoopTest.TestAMalformedLimitIsReportedNotIgnored;
+var
+  Cfg: TAgentConfig;
+  Err: string;
+begin
+  { A typo must be reported, never silently replaced by a default. }
+  Cfg := Default(TAgentConfig);
+  SetEnv('HILDI_SOFT_TOOL_LIMIT', 'lots');
+  try
+    AssertFalse('refused', ResolveToolLimits(Cfg, Err));
+    AssertTrue('names the variable', Pos('HILDI_SOFT_TOOL_LIMIT', Err) > 0);
+  finally
+    SetEnv('HILDI_SOFT_TOOL_LIMIT', '');
+  end;
+end;
+
+procedure TAgentLoopTest.TestASoftLimitAtOrAboveTheHardOneIsRefused;
+var
+  Cfg: TAgentConfig;
+  Err: string;
+begin
+  { soft >= hard means the model is never nudged before it is cut off. }
+  Cfg := Default(TAgentConfig);
+  SetEnv('HILDI_SOFT_TOOL_LIMIT', '50');
+  SetEnv('HILDI_HARD_TOOL_LIMIT', '50');
+  try
+    AssertFalse('refused', ResolveToolLimits(Cfg, Err));
+    AssertTrue('explains the pairing', Pos('must be below', Err) > 0);
+  finally
+    SetEnv('HILDI_SOFT_TOOL_LIMIT', '');
+    SetEnv('HILDI_HARD_TOOL_LIMIT', '');
+  end;
+end;
+
 initialization
   RegisterTest(TAgentLoopTest);
 end.
