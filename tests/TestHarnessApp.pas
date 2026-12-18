@@ -79,6 +79,12 @@ type
       DrainQueue would see an empty queue forever. }
     Pending: array of TTurnEvent;
     LoadedId: string;
+    { The approval answer the app sent back through the driver: the ask ref it
+      answered, and the choice. A test can then prove the modal's answer reached
+      the gate rather than only that a dialog was on screen. }
+    AnsweredRef: string;
+    AnswerCalls: Integer;
+    AnsweredChoice: TApprovalChoice;
     procedure StartTurn(const AText: string);
     procedure QueuePrompt(const AText: string);
     procedure Interrupt;
@@ -200,6 +206,11 @@ type
     procedure TestErrorLineAppears;
     procedure TestApprovalModalResolvesGateAsk;
     procedure TestAsksDoNotStack;
+    { The shipped TUI is a CLIENT of a spawned runtime: the ask is encoded as an
+      ekApprovalRequest, crosses the socket, is decoded and mapped back to a
+      TTurnEvent before the app ever sees it. The two tests above push a
+      teApprovalAsk straight onto the local queue, so nothing covered that path. }
+    procedure TestApprovalAskSurvivesTheWireAndOpensTheDialog;
     procedure TestOneFramePerStep;
     procedure TestRenderHistoryRestoresToolBlocks;
     procedure TestResumeStripsAStoredMalformedBlock;
@@ -430,6 +441,9 @@ end;
 procedure TRecordingDriver.AnswerAsk(const AAskRef: string;
   const AChoice: TApprovalChoice);
 begin
+  Inc(AnswerCalls);
+  AnsweredRef := AAskRef;
+  AnsweredChoice := AChoice;
 end;
 
 procedure TRecordingDriver.AbortSubagent(const ASessionId: string);
@@ -1410,6 +1424,64 @@ begin
   FApp.Step;   { chooses the second }
   FApp.Step;   { pops it }
   AssertFalse('no modal left', FApp.ModalActive);
+end;
+
+procedure THarnessAppTest.TestApprovalAskSurvivesTheWireAndOpensTheDialog;
+var
+  M, D: TSessionMessage;
+  E: TTurnEvent;
+  Ask: TApprovalAsk;
+  Line: string;
+begin
+  { THE SHIPPED PATH. The TUI never sees the runtime's ask directly: it goes
+    through the codec as an ekApprovalRequest, then MapSessionEvent turns it
+    back into a teApprovalAsk. The tests above push a teApprovalAsk onto the
+    local queue, which skips both hops - so a field lost in the codec, or a
+    mapping that dropped the ask altogether, would be invisible to them. }
+  BuildWithStore;
+  FRecording := TRecordingDriver.Create;
+  FApp.Attach(FSession.View, FRecording);
+
+  Ask := MakeAsk;
+  Ask.Summary := 'rm -rf build/';
+  Ask.Reason := 'free space before the deploy';
+  Ask.Script := 'rm -rf build/ && ls';
+  Ask.FocusStart := 1;
+  Ask.FocusLen := 13;
+
+  M := Default(TSessionMessage);
+  M.Kind := mkEvent;
+  M.Event.Kind := ekApprovalRequest;
+  M.Event.AskId := 'ask_42';
+  M.Event.Ask := Ask;
+  Line := TSessionCodec.Encode(M);
+
+  AssertTrue('codec decodes its own approval_request', TSessionCodec.Decode(Line, D));
+  AssertEquals('ask id survives', 'ask_42', D.Event.AskId);
+  AssertTrue('MapSessionEvent maps an ask', MapSessionEvent(D.Event, E));
+  AssertTrue('mapped kind is teApprovalAsk', E.Kind = teApprovalAsk);
+  AssertEquals('mapped ask ref', 'ask_42', E.AskRef);
+  AssertEquals('summary survives the wire', 'rm -rf build/', E.Ask.Summary);
+  AssertEquals('reason survives the wire', 'free space before the deploy',
+    E.Ask.Reason);
+  AssertEquals('script survives the wire', 'rm -rf build/ && ls', E.Ask.Script);
+  AssertEquals('options survive the wire', 2, Length(E.Ask.Options));
+  AssertEquals('first option key', 'opt1', E.Ask.Options[0].Key);
+  AssertEquals('second option caption', 'Always allow',
+    E.Ask.Options[1].Caption);
+
+  { And the app acts on it: the dialog appears and the answer reaches the
+    driver by the ask ref the runtime sent. }
+  FRecording.PushEvent(E);
+  FApp.Step;
+  AssertTrue('the decoded ask opened the dialog', FApp.ModalActive);
+
+  FInput.Push(Key(kkEnter));
+  FApp.Step;   { Enter chooses the highlighted option }
+  AssertEquals('the driver was answered once', 1, FRecording.AnswerCalls);
+  AssertEquals('answered by the ask ref', 'ask_42', FRecording.AnsweredRef);
+  AssertTrue('allowed', FRecording.AnsweredChoice.Allowed);
+  AssertEquals('chosen option', 'opt1', FRecording.AnsweredChoice.OptionKey);
 end;
 
 procedure THarnessAppTest.TestOneFramePerStep;

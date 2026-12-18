@@ -83,6 +83,12 @@ type
     procedure TestRemoteDriverReconnectsAfterRuntimeExit;
     procedure TestAppRemoteTurnRenders;
     procedure TestAppRemoteFailedTurnEndsInErrorWithoutDivider;
+    { THE SHIPPED PATH for approvals: a scripted tool call in a live runtime,
+      the ask over the socket, the modal opening in the app, Enter answering it,
+      and a turn that reaches done. Every other approval test pushes a
+      teApprovalAsk onto a local queue, so they skip the two hops - the codec
+      and the remote driver's mapping - that the real TUI always goes through. }
+    procedure TestAppRemoteApprovalOpensTheModalAndAnswers;
   end;
 
 implementation
@@ -880,6 +886,118 @@ begin
               if App.Panel.Stream.ItemAt(I).Kind = ckTurn then
                 SawDivider := True;
             AssertFalse('no divider for a failed remote loop', SawDivider);
+          finally
+            App.Free;
+            Input := nil;
+            Surface := nil;
+          end;
+        finally
+          Session.Free;
+        end;
+      finally
+        Driver := nil;
+      end;
+    finally
+      Rt.Stop;
+      Th.WaitFor;
+      Th.Free;
+      DeleteSocket(Id);
+    end;
+  finally
+    Fake.Free;
+  end;
+end;
+
+procedure THarnessDriverTest.TestAppRemoteApprovalOpensTheModalAndAnswers;
+var
+  Id: string;
+  Fake: TFakeTransport;
+  Rt: TSessionRuntime;
+  Th: TRuntimeThread;
+  Driver: ISessionDriver;
+  Session: TSessionView;
+  Cfg: THarnessSessionConfig;
+  Surface: TSurfaceMemory;
+  Input: TInputSourceScripted;
+  App: THarnessApp;
+  Err: string;
+  Deadline: Int64;
+  I: Integer;
+  E: TInputEvent;
+  SawModal, SawBusy, SawDone: Boolean;
+begin
+  { A scripted tool call forces the runtime to ask; the app must put the dialog
+    on screen, and an Enter must reach the gate through the socket. This is the
+    only test that walks the whole chain the shipped TUI takes:
+      gate -> ekApprovalRequest -> codec -> socket -> remote driver ->
+      MapSessionEvent -> teApprovalAsk -> DrainQueue -> ShowApproval -> modal. }
+  Id := NewSession;
+  Fake := TFakeTransport.Create;
+  try
+    Fake.AddResponse([ToolNameFrame(0, 'call_1', 'run_command'),
+      ToolArgsFrame(0, '{"command":"ls","reason":"list the files"}'),
+      FinishFrame('tool_calls'), DoneFrame]);
+    Fake.AddResponse([TextDelta('done'), FinishFrame('stop'), DoneFrame]);
+    Rt := MakeRuntime(Id, Fake);
+    Th := TRuntimeThread.Create(Rt);
+    try
+      Th.Start;
+      AssertTrue('bound', WaitForSocket(Id, 5000));
+      Driver := RemoteDriver(ClientConfig(Id), Err);
+      AssertNotNull('driver connects: ' + Err, Driver);
+      try
+        Cfg := Config(Fake);
+        Cfg.SessionId := Id;
+        Session := TSessionView.Open(Cfg, Err);
+        AssertTrue('session handle: ' + Err, Session <> nil);
+        try
+          Surface := TSurfaceMemory.Create(60, 20);
+          Input := TInputSourceScripted.Create;
+          App := THarnessApp.Create(Surface, Input, Session, Driver);
+          try
+            App.Step;
+            for I := 1 to Length('hi') do
+            begin
+              E := Default(TInputEvent);
+              E.Kind := ikKey;
+              E.Key.Kind := kkChar;
+              E.Key.Ch := UnicodeString('hi'[I]);
+              Input.Push(E);
+            end;
+            E := Default(TInputEvent);
+            E.Kind := ikKey;
+            E.Key.Kind := kkEnter;
+            Input.Push(E);
+
+            Deadline := GetTickCount64 + 6000;
+            SawModal := False;
+            repeat
+              App.Step;
+              if App.ModalActive then
+                SawModal := True;
+              Sleep(2);
+            until SawModal or (GetTickCount64 >= Deadline);
+            AssertTrue('the runtime ask opened the dialog', SawModal);
+
+            { Enter accepts the highlighted option, which is `just once`. }
+            E := Default(TInputEvent);
+            E.Kind := ikKey;
+            E.Key.Kind := kkEnter;
+            Input.Push(E);
+
+            Deadline := GetTickCount64 + 6000;
+            SawBusy := False;
+            SawDone := False;
+            repeat
+              App.Step;
+              if App.Busy then
+                SawBusy := True;
+              if SawBusy and (not App.Busy) and (not App.ModalActive) then
+                SawDone := True;
+              Sleep(2);
+            until SawDone or (GetTickCount64 >= Deadline);
+            AssertTrue('the answered turn ran to completion', SawDone);
+            AssertFalse('the dialog closed after the answer', App.ModalActive);
           finally
             App.Free;
             Input := nil;
