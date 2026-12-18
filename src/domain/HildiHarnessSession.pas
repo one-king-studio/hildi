@@ -533,9 +533,13 @@ begin
       "personal") and both must speak the OpenRouter dialect; using Name here
       made any operator-chosen label unresolvable. }
     AConfig.Provider := Row.Key;
-    if Row.Endpoint <> '' then
+    { AN EXPLICIT --endpoint/--model BEATS THE STORED ROW TOO. The precedence
+      the header promises is "explicit" > store > environment > default; without
+      these two guards the row silently overwrote the flag, so a caller that
+      pointed at a loopback endpoint still got the operator's stored provider. }
+    if (not AExplicitEndpoint) and (Row.Endpoint <> '') then
       AConfig.Endpoint := Row.Endpoint;
-    if Row.Model <> '' then
+    if (not AExplicitModel) and (Row.Model <> '') then
       AConfig.Model := Row.Model;
     { NO PARAMETERS COPIED HERE. A provider is a CONNECTION - endpoint,
       credential, dialect. Sampling parameters belong to an AGENT, which is the
@@ -1870,6 +1874,10 @@ function THarnessSession.Init(const AConfig: THarnessSessionConfig;
 var
   EnvValue: string;
   LlmConfig: TLLMConfig;
+  { A separate record, NOT the same variable as the out param below: an `out`
+    parameter is zeroed on entry, so aliasing the two would wipe the overrides
+    before ResolveProviderConfig copied them. }
+  Overrides: TLLMConfig;
   ProviderError: TLLMError;
   AgentRow: TAgentRow;
   AgentErr: TStoreError;
@@ -1899,9 +1907,19 @@ begin
     supplies the endpoint, model, parameters and key; the environment fills only
     what is still empty, so an install with no provider row behaves exactly as it
     did before this existed. An explicit -m/--endpoint on the command line always
-    wins. }
+    wins.
+
+    THE OVERRIDES ARE THE EXPLICIT FLAGS. They arrive in AOverrides, and passing
+    an empty config here (the original bug) meant the "explicit wins" booleans
+    skipped the environment fill while nothing had actually been supplied: both
+    fields stayed '' and TLLMClient.Create then resolved the built-in Fireworks
+    default plus the .env key. A caller that passed --endpoint to a loopback
+    fake still talked to the real provider. }
+  Overrides := Default(TLLMConfig);
+  Overrides.Endpoint := AConfig.Endpoint;
+  Overrides.Model := AConfig.Model;
   ProviderError := ErrLLM(leOk, '', '');
-  if not ResolveProviderConfig(FView.Store, LlmConfig, AConfig.Endpoint <> '',
+  if not ResolveProviderConfig(FView.Store, Overrides, AConfig.Endpoint <> '',
     AConfig.Model <> '', LlmConfig, ProviderError) then
   begin
     AError := 'provider configuration: ' + ErrorText(ProviderError.Message,

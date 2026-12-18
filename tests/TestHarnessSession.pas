@@ -46,6 +46,10 @@ type
       no provider row must behave exactly as it did before. }
     procedure TestNoProviderRowFallsThroughToTheEnvironment;
     procedure TestStoredProviderSuppliesEndpointModelAndParameters;
+    { An explicit --endpoint/--model beats the stored provider row AND the
+      environment. Without this the smoke's loopback endpoint was ignored and
+      the runtime talked to the real provider. }
+    procedure TestExplicitEndpointAndModelBeatStoreAndEnvironment;
     procedure TestEnvironmentFillsOnlyWhatTheStoreLeftEmpty;
     procedure TestStoredZeroTemperatureIsAppliedAsConfigured;
     procedure TestStoreCreatesSessionAndHistoryRoundTrips;
@@ -300,6 +304,74 @@ begin
       Sampling is an agent concern, tested where agents are tested. }
   finally
     Store.Free;
+  end;
+end;
+
+procedure THarnessSessionTest.TestExplicitEndpointAndModelBeatStoreAndEnvironment;
+var
+  StoreCfg, Store2Cfg: TStoreConfig;
+  Store, Store2: TSqliteStore;
+  Row: TProviderRow;
+  Cfg, Overrides: TLLMConfig;
+  Err: TLLMError;
+  StoreErr: TStoreError;
+begin
+  { PRECEDENCE: explicit > store > environment > default. The call site used to
+    pass an EMPTY config as the overrides while telling the resolver the flags
+    were explicit - so the environment fill was skipped and the fields stayed
+    blank, and TLLMClient.Create then filled the built-in Fireworks endpoint.
+    The smoke's loopback URL was ignored and a real provider was called. }
+  StoreCfg := Default(TStoreConfig);
+  StoreCfg.DatabasePath := FStorePath;
+  StoreCfg.BusyTimeoutMs := 5000;
+  Store := TSqliteStore.Create(StoreCfg);
+  try
+    AssertTrue('store opens', Store.Open(StoreErr));
+    Row := Default(TProviderRow);
+    Row.Name := 'openrouter';
+    Row.Key := 'openrouter';
+    Row.Endpoint := 'https://openrouter.ai/api/v1/chat/completions';
+    Row.Model := 'openai/gpt-4o';
+    AssertTrue('saved: ' + StoreErr.Message, Store.SaveProvider(Row, StoreErr));
+    AssertTrue('activated: ' + StoreErr.Message,
+      Store.SetActiveProvider('openrouter', StoreErr));
+    LLMEnv.SetProcessEnv('HILDI_LLM_MODEL', 'env-model');
+
+    Overrides := Default(TLLMConfig);
+    Overrides.Endpoint := 'http://127.0.0.1:9/v1/chat/completions';
+    Overrides.Model := 'smoke-model';
+    Cfg := Default(TLLMConfig);
+    AssertTrue('resolves', ResolveProviderConfig(Store, Overrides, True, True,
+      Cfg, Err));
+    AssertEquals('explicit endpoint wins over the stored row',
+      'http://127.0.0.1:9/v1/chat/completions', Cfg.Endpoint);
+    AssertEquals('explicit model wins over the stored row', 'smoke-model',
+      Cfg.Model);
+
+    { And an explicit FLAG beats the ENVIRONMENT when no row supplies a value:
+      a store with no provider row, an env model set, and an explicit model. }
+    Store2Cfg := Default(TStoreConfig);
+    Store2Cfg.DatabasePath := FStorePath + '.norow';
+    Store2Cfg.BusyTimeoutMs := 5000;
+    Store2 := TSqliteStore.Create(Store2Cfg);
+    try
+      AssertTrue('store2 opens', Store2.Open(StoreErr));
+      Cfg := Default(TLLMConfig);
+      AssertTrue('resolves without a row', ResolveProviderConfig(Store2,
+        Overrides, True, True, Cfg, Err));
+      AssertEquals('explicit endpoint survives no-row',
+        'http://127.0.0.1:9/v1/chat/completions', Cfg.Endpoint);
+      AssertEquals('explicit model beats the env model', 'smoke-model',
+        Cfg.Model);
+    finally
+      Store2.Free;
+    end;
+  finally
+    LLMEnv.SetProcessEnv('HILDI_LLM_MODEL', '');
+    Store.Free;
+    DeleteFile(FStorePath + '.norow');
+    DeleteFile(FStorePath + '.norow-wal');
+    DeleteFile(FStorePath + '.norow-shm');
   end;
 end;
 
