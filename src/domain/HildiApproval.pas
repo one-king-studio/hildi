@@ -616,7 +616,12 @@ procedure AddAllowOptions(var AAsk: TApprovalAsk; const ARef: string;
 var
   R: TApprovalRule;
 begin
-  AddOnceOption(AAsk);
+  { ENSURE, not ADD. This builder used to append a `once` unconditionally, so a
+    producer that had already called AddOnceOption (HildiShellTier.FileAsk and
+    HildiFiles.Approve both did) got TWO `once` options. Both rank 0 in
+    SortOptionsByRisk, so the stable sort kept them adjacent at the top and the
+    dialog read "just once / just once / ..." - reported from a live `ls .`. }
+  EnsureOnceOption(AAsk);
   R := AllowRule(ARef, False);
   R.Params := AParams;
   { The caption names the OPERATION, not the ref: "always this operation" reads

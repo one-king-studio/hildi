@@ -119,6 +119,10 @@ type
     procedure TestStoreSuppressesDuplicates;
     procedure TestSkipApprovalsAllowsWithoutPrompting;
     procedure TestEnsureOnceOptionIsUniversal;
+    { A producer that adds `once` itself and then calls AddAllowOptions must not
+      end up with TWO `once` options. Both rank 0 in SortOptionsByRisk, so the
+      dialog read "just once / just once / ...". Reported from a live `ls .`. }
+    procedure TestAddAllowOptionsDoesNotDuplicateOnce;
     procedure TestAsksInOneResolveShareABatchId;
     procedure TestSeparateResolvesGetDifferentBatchIds;
     procedure TestSkipApprovalsStillHonoursADeny;
@@ -1388,6 +1392,34 @@ begin
   { Idempotent: an ask that already has one is left alone, not given a second. }
   EnsureOnceOption(A);
   AssertEquals('still one option', 1, Length(A.Options));
+end;
+
+procedure TApprovalTest.TestAddAllowOptionsDoesNotDuplicateOnce;
+var
+  A: TApprovalAsk;
+  I, Onces: Integer;
+begin
+  { THE LIVE BUG: HildiShellTier.FileAsk and HildiFiles.Approve both called
+    AddOnceOption and then AddAllowOptions, which added `once` again. The ask
+    carried two `once` options; both rank 0 in SortOptionsByRisk, so the stable
+    sort kept them first and second and the dialog showed "just once" twice. }
+  A := Default(TApprovalAsk);
+  A.Summary := 'read a.txt';
+  AddOnceOption(A);
+  AddAllowOptions(A, 'file:read', nil);
+  Onces := 0;
+  for I := 0 to High(A.Options) do
+    if A.Options[I].Key = 'once' then
+      Inc(Onces);
+  AssertEquals('exactly one once option', 1, Onces);
+  AssertTrue('and the exact option is still there', A.Options[1].Key = 'exact');
+  AssertTrue('and the any option', A.Options[2].Key = 'any');
+
+  { And via the shared bucket builder, the shape the file ask ends up with. }
+  AddConfinedBucketOption(A, False);
+  SortOptionsByRisk(A);
+  AssertEquals('once leads after the sort', 'once', A.Options[0].Key);
+  AssertTrue('second is NOT another once', A.Options[1].Key <> 'once');
 end;
 
 procedure TApprovalTest.TestSkipApprovalsAllowsWithoutPrompting;

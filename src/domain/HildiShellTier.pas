@@ -284,8 +284,9 @@ begin
   Params[0] := Rel;
   Result.Subject.Params := Params;
   { The shared vocabulary, so this builder can no longer drift from the other
-    two. Extension scopes for reads as well; `dir_ext` omitted at the root. }
-  AddOnceOption(Result);
+    two. Extension scopes for reads as well; `dir_ext` omitted at the root.
+    AddAllowOptions supplies `once` itself (via EnsureOnceOption); calling
+    AddOnceOption first gave the ask two of them. }
   AddAllowOptions(Result, Ref, Params);
   Dir := DirOfRelative(Rel);
   if Dir = '' then

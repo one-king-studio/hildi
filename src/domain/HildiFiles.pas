@@ -578,7 +578,9 @@ begin
   else
     Ask.Subject.Bucket := abRead;
   Ask.Subject.Outside := False;
-  AddOnceOption(Ask);
+  { AddAllowOptions supplies `once` (via EnsureOnceOption). Calling AddOnceOption
+    first gave the ask two `once` options, which read as "just once / just
+    once" in the dialog. }
   AddAllowOptions(Ask, ARef, AParams);
   if Dir = '' then
     AddPathOption(Ask, 'dir', 'always in the workspace', ARef, '', '')

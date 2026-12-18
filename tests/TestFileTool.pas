@@ -691,6 +691,7 @@ end;
 procedure TFileToolTest.TestWriteAskOffersPathOptions;
 var
   Res, Err: string;
+  I, Onces: Integer;
 begin
   { A write-shaped ask offers once/exact/dir/ext/dir_ext/any/never. }
   AssertTrue('write', FTool.WriteFile(
@@ -701,6 +702,14 @@ begin
   AssertTrue('ext', FApproval.HasOption('ext'));
   AssertTrue('dir_ext', FApproval.HasOption('dir_ext'));
   AssertTrue('any', FApproval.HasOption('any'));
+  { EXACTLY ONE once, and it leads. The builder called AddOnceOption and then
+    AddAllowOptions, which added `once` again - the dialog read "just once /
+    just once" (reported on the live `edit` ask). HasOption could not see it. }
+  Onces := 0;
+  for I := 0 to High(FApproval.LastOptions) do
+    if FApproval.LastOptions[I].Key = 'once' then
+      Inc(Onces);
+  AssertEquals('exactly one once option', 1, Onces);
 end;
 
 procedure TFileToolTest.TestReadAskOffersExtensionScoping;
