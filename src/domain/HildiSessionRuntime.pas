@@ -2436,6 +2436,12 @@ begin
   Endpoint := '';
   ApprovalRoot := '';
   IdleMs := 0;
+  { EXPLICIT, not left to chance. A local Boolean in FPC starts as whatever the
+    stack held (verified: a probe printed 128 with no assignment). The flag is
+    only ever set to True below, so an uninitialised byte that happens to be
+    nonzero would silently put the runtime into YOLO mode - no prompt, no
+    dialog, tool calls just run. }
+  SkipApprovals := False;
   I := 0;
   while I <= High(AArgs) do
   begin
