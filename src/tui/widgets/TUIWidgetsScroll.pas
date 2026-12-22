@@ -81,6 +81,16 @@ type
     function Measure(const AAvail: TSize): TSize; override;
     procedure Arrange(const ABounds: TRect); override;
     procedure Render(const S: ISurface); override;
+    { Forward the frame clock to the child: a scrolled form holds the focused
+      field, and a marquee inside it has to be reachable through the scroller. }
+    function Advance(const ANowMs: Int64): Boolean; override;
+    function Animating: Boolean; override;
+    { Forward the tab-ring focus protocol to the child: a scrolled form holds the
+      focused field, so the modal's ring has to see through the scroller. }
+    function FocusStep(AForward: Boolean): Boolean; override;
+    function FocusFirst(AFirst: Boolean): Boolean; override;
+    function HasFocus: Boolean; override;
+    procedure ClearFocus; override;
     property ScrollX: Integer read FScrollX write SetScrollX;
     property ScrollY: Integer read FScrollY write SetScrollY;
     property VertScrollBar: TScrollMode read FVert write FVert;
@@ -531,6 +541,40 @@ begin
     FVBar.Render(S);
   if FHBar <> nil then
     FHBar.Render(S);
+end;
+
+function TScrollContainer.Advance(const ANowMs: Int64): Boolean;
+begin
+  if FChild <> nil then
+    Result := FChild.Advance(ANowMs)
+  else
+    Result := False;
+end;
+
+function TScrollContainer.Animating: Boolean;
+begin
+  Result := (FChild <> nil) and FChild.Animating;
+end;
+
+procedure TScrollContainer.ClearFocus;
+begin
+  if FChild <> nil then
+    FChild.ClearFocus;
+end;
+
+function TScrollContainer.FocusStep(AForward: Boolean): Boolean;
+begin
+  Result := (FChild <> nil) and FChild.FocusStep(AForward);
+end;
+
+function TScrollContainer.FocusFirst(AFirst: Boolean): Boolean;
+begin
+  Result := (FChild <> nil) and FChild.FocusFirst(AFirst);
+end;
+
+function TScrollContainer.HasFocus: Boolean;
+begin
+  Result := (FChild <> nil) and FChild.HasFocus;
 end;
 
 end.

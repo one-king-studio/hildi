@@ -73,6 +73,7 @@ type
     FLabel: string;
     FForceInvalid: Boolean;
     FShowError: Boolean;
+    FReadOnly: Boolean;
   protected
     { Whether THIS field's value is acceptable. May consult FForm.ValueOf for a
       cross-field rule - that is the whole reason the field keeps a form link. }
@@ -86,6 +87,9 @@ type
     { Paint the error at the right edge of ARow, if there is one. Shared so every
       kind draws it the same way - and so a new kind cannot forget. }
     procedure PaintError(const S: ISurface; const ARow: TRect);
+    { Setter for ReadOnly: a virtual so a kind with an inner editor can react
+      (TTextField turns its marquee on, so a long read-only value scrolls). }
+    procedure SetReadOnly(AValue: Boolean); virtual;
   public
     constructor Create(AForm: TForm; const AName: string);
     { The value as the form sees it. }
@@ -115,6 +119,10 @@ type
       shouting at a form the operator has not touched reads as broken. This is
       the piece that replaces a blur state machine - one flag, set by Submit. }
     property ShowError: Boolean read FShowError write FShowError;
+    { A READ-ONLY field shows its value but takes no edits: the provider form
+      uses it for the values a known provider fills in, so the operator sees
+      the name and base URL without being able to type over them. }
+    property ReadOnly: Boolean read FReadOnly write SetReadOnly;
   end;
 
   { A single line of text. Composes TPromptLine rather than replacing it, so
@@ -137,6 +145,12 @@ type
     function HandleEvent(const E: TInputEvent): Boolean; override;
     function Measure(const AAvail: TSize): TSize; override;
     procedure Arrange(const ABounds: TRect); override;
+    { A read-only text field scrolls its value when it is wider than the control
+      (a marquee): with no caret there is nothing else to bring the tail into
+      view, so a long read-only Base URL would otherwise be unreadable. }
+    procedure SetReadOnly(AValue: Boolean); override;
+    function Advance(const ANowMs: Int64): Boolean; override;
+    function Animating: Boolean; override;
     property Required: Boolean read FRequired write FRequired;
     property Placeholder: string read FPlaceholder write FPlaceholder;
     property Edit: TPromptLine read FEdit;
@@ -168,6 +182,10 @@ type
   TPickField = class(TFormField)
   private
     FItems: TStringArray;
+    { Optional DISPLAY labels: a pick whose visible text differs from its value
+      (the provider type shows "Fireworks.ai" while the value is the slug
+      "fireworks"). '' per item => the value is shown. }
+    FLabels: TStringArray;
     FIndex: Integer;
     FAllowEmpty: Boolean;
     FExpanded: Boolean;
@@ -178,6 +196,15 @@ type
     function ErrorText: string; override;
     constructor Create(AForm: TForm; const AName: string);
     procedure SetItems(const AItems: array of string);
+    { Items whose DISPLAY text differs from the value: the pick shows the label
+      and returns the value. }
+    procedure SetLabelledItems(const AValues, ALabels: array of string);
+    { Append one item. Used when a stored value is not in the offered list (a
+      provider row naming an adapter this build does not register): it must stay
+      selectable, or an edit would silently turn the row into some other one. }
+    procedure AppendItem(const AValue, ALabel: string);
+    function LabelAt(AIndex: Integer): string;
+    function SelectedLabel: string;
     function ItemCount: Integer;
     function SelectedIndex: Integer;
     procedure Select(AIndex: Integer);
@@ -295,6 +322,10 @@ type
     FOnDirty: TFormEvent;
     FFocusSeeded: Boolean;
     function IndexOfField(const AName: string): Integer;
+    { The next field from AFrom in direction AStep that can take focus. Skips
+      READ-ONLY fields: a value the operator cannot edit should not be a tab
+      stop - a cursor that types nothing is worse than no cursor. -1 when none. }
+    function NextFocusable(AFrom, AStep: Integer): Integer;
     { The one height rule, shared by Measure and Arrange. }
     function FieldHeight(AIndex: Integer; const AAvail: TSize): Integer;
   protected
@@ -333,6 +364,20 @@ type
     procedure Arrange(const ABounds: TRect); override;
     procedure Render(const S: ISurface); override;
     function HandleEvent(const E: TInputEvent): Boolean; override;
+    { Forward the frame clock to the fields, so a read-only field's marquee
+      scrolls. A composite that does not forward Advance has made its children
+      unreachable - the same rule the forwarding gate enforces for Measure,
+      Render, HandleEvent and CopySelection. }
+    function Advance(const ANowMs: Int64): Boolean; override;
+    function Animating: Boolean; override;
+    { THE TAB RING. Focus is a ring owned by the modal: Tab steps through the
+      form's fields and the modal's footer CTAs as ONE sequence. So the form's
+      own step is NON-WRAPPING - it reports False at the last field and the
+      modal takes over. }
+    function FocusStep(AForward: Boolean): Boolean; override;
+    function FocusFirst(AFirst: Boolean): Boolean; override;
+    function HasFocus: Boolean; override;
+    procedure ClearFocus; override;
     property State: TFormState read FState;
     property Theme: TTheme read FTheme;
     property OnSubmit: TFormSubmitEvent read FOnSubmit write FOnSubmit;
@@ -454,6 +499,7 @@ begin
   FLabel := AName;
   FForceInvalid := False;
   FShowError := False;
+  FReadOnly := False;
   if AForm <> nil then
     { Registration happens ONCE, here. An Add that registered too would make the
       second call a duplicate-name error for a field that is not a duplicate. }
@@ -463,6 +509,13 @@ end;
 function TFormField.FieldValid: Boolean;
 begin
   Result := True;
+end;
+
+procedure TFormField.SetReadOnly(AValue: Boolean);
+begin
+  { The base field has no inner editor to reconfigure; a kind that does (a text
+    field's marquee) overrides this. }
+  FReadOnly := AValue;
 end;
 
 function TFormField.ErrorText: string;
@@ -650,6 +703,11 @@ end;
 
 function TTextField.HandleEvent(const E: TInputEvent): Boolean;
 begin
+  { A READ-ONLY field is a value the operator can read but not change. It
+    declines every key, so Tab still moves focus and Enter still submits via
+    the form's fallback. }
+  if FReadOnly then
+    Exit(False);
   { RETURN IS THE FORM'S, not the prompt line's. TPromptLine consumes Enter and
     calls its own Submit, which CLEARS the text and adds it to a history a form
     field does not have - so passing Enter through swallowed the key: the
@@ -675,8 +733,29 @@ end;
 procedure TTextField.FocusChanged;
 begin
   { Focus is what lights the caret. A field that is not focused must not blink,
-    or the operator sees two cursors and cannot tell where typing will land. }
-  FEdit.Active := Focused;
+    or the operator sees two cursors and cannot tell where typing will land.
+    A READ-ONLY field never carries a caret: it is a value to read, not to type. }
+  FEdit.Active := Focused and (not FReadOnly);
+end;
+
+procedure TTextField.SetReadOnly(AValue: Boolean);
+begin
+  inherited SetReadOnly(AValue);
+  { A read-only field marquees its value when it does not fit: with no caret
+    there is nothing else to bring the tail into view. An editable field keeps
+    the caret-follow scroll. }
+  FEdit.Marquee := AValue;
+  FEdit.Active := Focused and (not FReadOnly);
+end;
+
+function TTextField.Advance(const ANowMs: Int64): Boolean;
+begin
+  Result := FEdit.Advance(ANowMs);
+end;
+
+function TTextField.Animating: Boolean;
+begin
+  Result := FEdit.Animating;
 end;
 
 procedure TTextField.Arrange(const ABounds: TRect);
@@ -757,7 +836,7 @@ begin
   begin
     S.FillRect(Rc(Ctl.X, Ctl.Y + 1 + I, Ctl.W, 1),
       IfThen(I = FIndex, SelAttr, Attr));
-    T := UnicodeString('  ' + FItems[I]);
+    T := UnicodeString('  ' + LabelAt(I));
     C := Default(TCell);
     C.Attr := IfThen(I = FIndex, SelAttr, Attr);
     for J := 1 to Length(T) do
@@ -775,9 +854,56 @@ var
   I: Integer;
 begin
   SetLength(FItems, Length(AItems));
+  SetLength(FLabels, Length(AItems));
   for I := 0 to High(AItems) do
+  begin
     FItems[I] := AItems[I];
+    FLabels[I] := '';
+  end;
   FIndex := 0;
+end;
+
+procedure TPickField.SetLabelledItems(const AValues, ALabels: array of string);
+var
+  I: Integer;
+begin
+  SetLength(FItems, Length(AValues));
+  SetLength(FLabels, Length(AValues));
+  for I := 0 to High(AValues) do
+  begin
+    FItems[I] := AValues[I];
+    if I <= High(ALabels) then
+      FLabels[I] := ALabels[I]
+    else
+      FLabels[I] := '';
+  end;
+  FIndex := 0;
+end;
+
+function TPickField.LabelAt(AIndex: Integer): string;
+begin
+  if (AIndex >= 0) and (AIndex <= High(FItems)) then
+  begin
+    if (AIndex <= High(FLabels)) and (FLabels[AIndex] <> '') then
+      Result := FLabels[AIndex]
+    else
+      Result := FItems[AIndex];
+  end
+  else
+    Result := '';
+end;
+
+function TPickField.SelectedLabel: string;
+begin
+  Result := LabelAt(FIndex);
+end;
+
+procedure TPickField.AppendItem(const AValue, ALabel: string);
+begin
+  SetLength(FItems, Length(FItems) + 1);
+  FItems[High(FItems)] := AValue;
+  SetLength(FLabels, Length(FLabels) + 1);
+  FLabels[High(FLabels)] := ALabel;
 end;
 
 function TPickField.ItemCount: Integer;
@@ -857,7 +983,7 @@ begin
   if ItemCount = 0 then
     T := '< >'
   else
-    T := '< ' + Value + ' >';
+    T := '< ' + SelectedLabel + ' >';
   { One column of inset, matching the text field, so both kinds sit on the sunken
     surface the same way. }
   for I := 1 to Length(T) do
@@ -882,6 +1008,8 @@ begin
   Result := False;
   if E.Kind <> ikKey then
     Exit;
+  if FReadOnly then
+    Exit(False);
 
   { While the list is OPEN it owns the arrows and the return key, so the
     operator is choosing from what they can see rather than cycling blind. }
@@ -1373,25 +1501,55 @@ begin
   FOnSubmit(Values);
 end;
 
+function TForm.NextFocusable(AFrom, AStep: Integer): Integer;
+var
+  I, N, K: Integer;
+begin
+  Result := -1;
+  N := Length(FFields);
+  if N = 0 then
+    Exit;
+  I := AFrom;
+  { At most one full lap: a form with no focusable field must not spin. }
+  for K := 0 to N - 1 do
+  begin
+    I := I + AStep;
+    if I > High(FFields) then
+      I := 0
+    else if I < 0 then
+      I := High(FFields);
+    if (FFields[I].Visible) and (not FFields[I].ReadOnly) then
+      Exit(I);
+  end;
+end;
+
 procedure TForm.FocusNext;
+var
+  I: Integer;
 begin
   if Length(FFields) = 0 then
     Exit;
-  FFields[FFocused].Focused := False;
-  Inc(FFocused);
-  if FFocused > High(FFields) then
-    FFocused := 0;
+  I := NextFocusable(FFocused, 1);
+  if I < 0 then
+    Exit;
+  if (FFocused >= 0) and (FFocused <= High(FFields)) then
+    FFields[FFocused].Focused := False;
+  FFocused := I;
   FFields[FFocused].Focused := True;
 end;
 
 procedure TForm.FocusPrev;
+var
+  I: Integer;
 begin
   if Length(FFields) = 0 then
     Exit;
-  FFields[FFocused].Focused := False;
-  Dec(FFocused);
-  if FFocused < 0 then
-    FFocused := High(FFields);
+  I := NextFocusable(FFocused, -1);
+  if I < 0 then
+    Exit;
+  if (FFocused >= 0) and (FFocused <= High(FFields)) then
+    FFields[FFocused].Focused := False;
+  FFocused := I;
   FFields[FFocused].Focused := True;
 end;
 
@@ -1480,12 +1638,15 @@ begin
   inherited Arrange(ABounds);
   { THE FIRST FIELD IS FOCUSED from the first layout. Before this no field was
     marked focused, so the first TAB advanced from index 0 to index 1 and landed
-    on the SECOND field - the off-by-one the operator saw. }
+    on the SECOND field - the off-by-one the operator saw. READ-ONLY fields are
+    not candidates: the seed goes to the first field that can take focus. }
   if (not FFocusSeeded) and (Length(FFields) > 0) then
   begin
     FFocusSeeded := True;
-    FFocused := 0;
-    FFields[0].Focused := True;
+    FFocused := NextFocusable(High(FFields), 1);
+    if FFocused < 0 then
+      FFocused := 0;
+    FFields[FFocused].Focused := True;
   end;
   { Full width, in registration order - the order the operator sees. The form
     PADS ITSELF: the modal's inner rect reaches the border column, so a field
@@ -1527,7 +1688,8 @@ begin
   if E.Kind = ikMouse then
   begin
     for I := 0 to High(FFields) do
-      if FFields[I].Visible and FFields[I].HitTest(E.Mouse.X, E.Mouse.Y) then
+      if FFields[I].Visible and (not FFields[I].ReadOnly) and
+         FFields[I].HitTest(E.Mouse.X, E.Mouse.Y) then
       begin
         if not FFields[I].Focused then
         begin
@@ -1557,13 +1719,11 @@ begin
   case E.Key.Kind of
     kkTab:
       begin
-        { SHIFT+TAB goes backwards, like every browser and OS form. Without it
-          the only way back to a field is a full lap. }
-        if moShift in E.Key.Mods then
-          FocusPrev
-        else
-          FocusNext;
-        Result := True;
+        { SHIFT+TAB goes backwards, like every browser and OS form. The step is
+          NON-WRAPPING and DECLINES the key at the ends, so a modal's tab ring
+          (this form's fields, then its footer CTAs) takes over there. A form
+          used standalone still wraps via FocusNext/FocusPrev on Down/Up. }
+        Result := FocusStep(not (moShift in E.Key.Mods));
       end;
     kkDown:
       begin
@@ -1603,6 +1763,102 @@ begin
       end;
     end;
   end;
+end;
+
+function TForm.Advance(const ANowMs: Int64): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 0 to High(FFields) do
+    if FFields[I].Visible and FFields[I].Advance(ANowMs) then
+      Result := True;
+end;
+
+function TForm.Animating: Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 0 to High(FFields) do
+    if FFields[I].Visible and FFields[I].Animating then
+      Exit(True);
+end;
+
+{ --- the tab ring ------------------------------------------------------- }
+
+function TForm.FocusStep(AForward: Boolean): Boolean;
+var
+  I, From: Integer;
+begin
+  { NON-WRAPPING on purpose. The modal owns the ring (fields then footer CTAs),
+    so the last field must report False and let the footer take the next Tab.
+    NextFocusable WRAPS, so the walk is done here directly. }
+  if Length(FFields) = 0 then
+    Exit(False);
+  if (FFocused >= 0) and (FFocused <= High(FFields)) then
+    From := FFocused
+  else if AForward then
+    From := -1
+  else
+    From := Length(FFields);
+  I := From;
+  repeat
+    if AForward then
+      Inc(I)
+    else
+      Dec(I);
+    if (I < 0) or (I > High(FFields)) then
+      Exit(False);
+    if FFields[I].Visible and (not FFields[I].ReadOnly) then
+    begin
+      if (FFocused >= 0) and (FFocused <= High(FFields)) then
+        FFields[FFocused].Focused := False;
+      FFocused := I;
+      FFields[FFocused].Focused := True;
+      Exit(True);
+    end;
+  until False;
+end;
+
+function TForm.FocusFirst(AFirst: Boolean): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  if Length(FFields) = 0 then
+    Exit;
+  if AFirst then
+    I := NextFocusable(High(FFields), 1)
+  else
+    I := NextFocusable(0, -1);
+  if I < 0 then
+    Exit;
+  if (FFocused >= 0) and (FFocused <= High(FFields)) then
+    FFields[FFocused].Focused := False;
+  FFocused := I;
+  FFields[FFocused].Focused := True;
+  Result := True;
+end;
+
+function TForm.HasFocus: Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 0 to High(FFields) do
+    if FFields[I].Focused then
+      Exit(True);
+end;
+
+procedure TForm.ClearFocus;
+var
+  I: Integer;
+begin
+  { Drop the highlight everywhere - the footer CTA has it now, and two
+    highlights on screen at once is the "two cursors" confusion again. }
+  for I := 0 to High(FFields) do
+    FFields[I].Focused := False;
 end;
 
 end.

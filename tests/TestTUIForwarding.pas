@@ -221,6 +221,11 @@ begin
       scroller - which is every dialog with content. }
     Sc.CopySelection(S);
     AssertTrue('CopySelection reached the child', C.CopyCalls > 0);
+
+    { The frame clock: a scrolling dialog holds a form whose read-only field
+      marquees, so the tick has to reach it through the scroller. }
+    Sc.Advance(1000);
+    AssertTrue('Advance reached the child', C.AdvanceCalls > 0);
   finally
     Sc.Free;   { owns C }
     S.Free;
@@ -297,6 +302,11 @@ begin
 
     M.CopySelection(S);
     AssertTrue('CopySelection reached the content', C.CopyCalls > 0);
+
+    { The frame clock reaches the content too: a dialog's field marquee is an
+      animation, and the modal sits between the app and the form. }
+    M.Advance(1000);
+    AssertTrue('Advance reached the content', C.AdvanceCalls > 0);
   finally
     M.Free;   { owns C }
     S.Free;

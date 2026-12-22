@@ -88,12 +88,47 @@ type
     { Where each pair was drawn, filled during Render. }
     FSegX: array of Integer;
     FSegW: array of Integer;
+    { THE TAB RING: 0 = focus is in the content (or nowhere); 1..N = the index
+      of the footer CTA that holds focus, plus one. The ring is CONTENT STOPS
+      then FOOTER CTAs, in one sequence, so a dialog's buttons are reachable by
+      keyboard - not only by mouse or by knowing the chord. }
+    FFooterFocus: Integer;
+    function ContentWidget: TWidget;
   protected
+    { Move focus one stop along the ring: content stops first, then the footer
+      CTAs, then (at the ends) back to the content. AForward False walks it
+      backwards. Always consumes the Tab. }
+    procedure RingStep(AForward: Boolean);
+    { True when a footer CTA holds focus. }
+    function FooterHasFocus: Boolean;
+    { The next footer CTA index from AFrom in direction AStep, skipping pairs
+      with no key (a status phrase is not an action). -1 when none. }
+    function NextFooterStop(AFrom, AStep: Integer): Integer;
+    { Activate the footer CTA that holds focus, exactly as a click would. }
+    procedure ActivateFooterFocus;
+    { THE FOOTER RING, as one key pre-check. Tab steps the ring (content stops
+      then the footer CTAs); Return/Space activates the focused CTA. Returns
+      True when the key was the ring's.
+
+      A SUBCLASS THAT HANDLES KEYS ITSELF MUST CALL THIS FIRST (or before its
+      own Enter/Tab arm): otherwise its HandleEvent returns before TModal sees
+      the key, and a focused CTA that highlights but does not fire on Enter is
+      the exact bug this exists to prevent. }
+    function FooterRingKey(const E: TInputEvent): Boolean;
+    { The footer CTA holding focus: 0 = none, 1..N = pair index + 1. A subclass
+      that owns its own ring (the approval dialog's sections) sets this to hand
+      the highlight to a footer CTA. }
+    property FooterFocusIndex: Integer read FFooterFocus write FFooterFocus;
     function FrameBg: TAttr; virtual;
     function BorderAttr: TAttr; virtual;
     function TitleAttr: TAttr; virtual;
     function FooterKeyAttr: TAttr; virtual;
     function FooterActionAttr: TAttr; virtual;
+    { A footer CTA that holds focus (from the tab ring). The accent makes the
+      active stop visible - a ring that moves focus invisibly looks like Tab
+      doing nothing. }
+    function FooterFocusKeyAttr: TAttr; virtual;
+    function FooterFocusActionAttr: TAttr; virtual;
     { The theme, for a subclass drawing inside the frame. }
     property Theme: TTheme read FTheme;
     { The inner area: inside the border, above the bottom border row. }
@@ -119,6 +154,8 @@ type
       AScrollable: Boolean = True);
     destructor Destroy; override;
     procedure SetTitle(const AText: string);
+    { The title as set, for tests and introspection. }
+    property Title: string read FTitle;
     { The footer CTA: two-tone, split on ' middle-dot ' by the shared HintSpans
       walker. Empty means no footer and a plain bottom border. }
     procedure SetFooter(const AText: string);
@@ -138,6 +175,10 @@ type
     procedure Render(const S: ISurface); override;
     function HandleEvent(const E: TInputEvent): Boolean; override;
     function CopySelection(const S: ISurface): Boolean; override;
+    { Forward the frame clock to the content (or its scroller): a dialog's
+      content can animate - a read-only field's marquee, a spinner. }
+    function Advance(const ANowMs: Int64): Boolean; override;
+    function Animating: Boolean; override;
     procedure ScrollToTop;
   end;
 
@@ -154,6 +195,7 @@ begin
   FContent := AContent;
   FScrollable := AScrollable;
   FMaxWidth := 0;
+  FFooterFocus := 0;
   if (FContent <> nil) and FScrollable then
     FScroll := TScrollContainer.Create(FContent, smAuto, smNever)
   else
@@ -199,6 +241,19 @@ end;
 function TModal.FooterActionAttr: TAttr;
 begin
   Result := OnBg(FTheme.Text, FTheme.RaisedBg);
+end;
+
+function TModal.FooterFocusKeyAttr: TAttr;
+begin
+  { The focused CTA's key: accent but dim, so the ACTION beside it reads as the
+    emphasised half of the pair. }
+  Result := OnBg(WithStyle(FTheme.Accent, [sfDim]), FTheme.RaisedBg);
+end;
+
+function TModal.FooterFocusActionAttr: TAttr;
+begin
+  { The focused CTA's action: the accent, like a focused form button. }
+  Result := OnBg(FTheme.Accent, FTheme.RaisedBg);
 end;
 
 procedure TModal.SetTitle(const AText: string);
@@ -305,6 +360,122 @@ end;
 function TModal.FooterPairCount: Integer;
 begin
   Result := Length(FFooterKeys);
+end;
+
+function TModal.ContentWidget: TWidget;
+begin
+  if FScroll <> nil then
+    Result := FScroll
+  else
+    Result := FContent;
+end;
+
+function TModal.FooterHasFocus: Boolean;
+begin
+  Result := (FFooterFocus >= 1) and (FFooterFocus <= Length(FFooterKeys));
+end;
+
+function TModal.NextFooterStop(AFrom, AStep: Integer): Integer;
+var
+  I: Integer;
+begin
+  { NON-WRAPPING on purpose: the ring is content stops then footer CTAs, and
+    the wrap is RingStep's business - running off this end means "hand back to
+    the content", not "jump to the first CTA". }
+  Result := -1;
+  I := AFrom + AStep;
+  while (I >= 0) and (I <= High(FFooterKeys)) do
+  begin
+    { A pair with no key is a status phrase, not an action: never a stop. }
+    if FFooterKeys[I] <> '' then
+      Exit(I);
+    Inc(I, AStep);
+  end;
+end;
+
+procedure TModal.RingStep(AForward: Boolean);
+var
+  W: TWidget;
+  I, Step: Integer;
+begin
+  W := ContentWidget;
+  if AForward then
+    Step := 1
+  else
+    Step := -1;
+
+  if FooterHasFocus then
+  begin
+    I := NextFooterStop(FFooterFocus - 1, Step);
+    if I >= 0 then
+    begin
+      FFooterFocus := I + 1;
+      Exit;
+    end;
+    { Past the end of the footer: wrap into the content if it has stops. }
+    if (W <> nil) and W.FocusFirst(AForward) then
+    begin
+      FFooterFocus := 0;
+      Exit;
+    end;
+    { No content stops at all: the footer is the whole ring. }
+    if AForward then
+      I := NextFooterStop(-1, 1)
+    else
+      I := NextFooterStop(Length(FFooterKeys), -1);
+    if I >= 0 then
+      FFooterFocus := I + 1
+    else
+      FFooterFocus := 0;
+    Exit;
+  end;
+
+  { Focus is in the content: step inside it first. }
+  if (W <> nil) and W.FocusStep(AForward) then
+    Exit;
+  { The end of the content stops: hand focus to the footer. }
+  if AForward then
+    I := NextFooterStop(-1, 1)
+  else
+    I := NextFooterStop(Length(FFooterKeys), -1);
+  if I >= 0 then
+  begin
+    if W <> nil then
+      W.ClearFocus;
+    FFooterFocus := I + 1;
+  end;
+end;
+
+procedure TModal.ActivateFooterFocus;
+begin
+  if FooterHasFocus and (FFooterKeys[FFooterFocus - 1] <> '') then
+    FooterClicked(FFooterKeys[FFooterFocus - 1]);
+end;
+
+function TModal.FooterRingKey(const E: TInputEvent): Boolean;
+begin
+  Result := False;
+  if (E.Kind <> ikKey) or (Length(FFooterKeys) = 0) then
+    Exit;
+  { Tab steps the ring: content stops then the footer CTAs, and Shift+Tab walks
+    it backwards. }
+  if E.Key.Kind = kkTab then
+  begin
+    RingStep(not (moShift in E.Key.Mods));
+    Exit(True);
+  end;
+  { A focused CTA fires on Return or Space, exactly as a click on it does. }
+  if FooterHasFocus and (E.Key.Kind = kkEnter) then
+  begin
+    ActivateFooterFocus;
+    Exit(True);
+  end;
+  if FooterHasFocus and (E.Key.Kind = kkChar) and (E.Key.Ch = ' ') and
+     (not (moCtrl in E.Key.Mods)) then
+  begin
+    ActivateFooterFocus;
+    Exit(True);
+  end;
 end;
 
 function TModal.InnerRect: TRect;
@@ -515,12 +686,21 @@ begin
       W := 0;
       if FFooterKeys[I] <> '' then
       begin
-        PutText(S, FX, DivY + 1, UnicodeString(FFooterKeys[I]), FooterKeyAttr);
+        if FFooterFocus = I + 1 then
+          PutText(S, FX, DivY + 1, UnicodeString(FFooterKeys[I]),
+            FooterFocusKeyAttr)
+        else
+          PutText(S, FX, DivY + 1, UnicodeString(FFooterKeys[I]),
+            FooterKeyAttr);
         Inc(FX, Length(FFooterKeys[I]));
         Inc(W, Length(FFooterKeys[I]));
       end;
-      PutText(S, FX, DivY + 1, UnicodeString(FFooterActions[I]),
-        FooterActionAttr);
+      if FFooterFocus = I + 1 then
+        PutText(S, FX, DivY + 1, UnicodeString(FFooterActions[I]),
+          FooterFocusActionAttr)
+      else
+        PutText(S, FX, DivY + 1, UnicodeString(FFooterActions[I]),
+          FooterActionAttr);
       Inc(FX, Length(FFooterActions[I]));
       Inc(W, Length(FFooterActions[I]));
       FSegW[High(FSegW)] := W;
@@ -559,6 +739,13 @@ begin
           Exit(True);
         end;
   end;
+
+  { THE FOOTER RING: Tab steps through the content's own stops and the footer
+    CTAs as ONE sequence, and Return/Space fires a focused CTA. One helper so a
+    subclass that handles keys itself can give the ring first refusal. }
+  if FooterRingKey(E) then
+    Exit(True);
+
   if FScroll <> nil then
     Result := FScroll.HandleEvent(E)
   else if FContent <> nil then
@@ -583,6 +770,26 @@ end;
 procedure TModal.SetMaxWidth(AValue: Integer);
 begin
   FMaxWidth := AValue;
+end;
+
+function TModal.Advance(const ANowMs: Int64): Boolean;
+begin
+  if FScroll <> nil then
+    Result := FScroll.Advance(ANowMs)
+  else if FContent <> nil then
+    Result := FContent.Advance(ANowMs)
+  else
+    Result := False;
+end;
+
+function TModal.Animating: Boolean;
+begin
+  if FScroll <> nil then
+    Result := FScroll.Animating
+  else if FContent <> nil then
+    Result := FContent.Animating
+  else
+    Result := False;
 end;
 
 end.

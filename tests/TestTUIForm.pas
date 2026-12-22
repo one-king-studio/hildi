@@ -118,6 +118,13 @@ type
     procedure TestClickingAFieldFocusesIt;
     procedure TestClickingACtasLabelRowFocusesIt;
     procedure TestFocusMovesBetweenFields;
+    { A READ-ONLY field is not a tab stop: Tab skips it, in both directions,
+      and the focus seed goes to the first field that can take focus. Actions
+      stay tab stops beside them. }
+    procedure TestTabSkipsReadOnlyFields;
+    procedure TestShiftTabSkipsReadOnlyFields;
+    procedure TestFocusSeedSkipsALeadingReadOnlyField;
+    procedure TestActionsRemainTabStopsBesideReadOnlyFields;
 
     { Parsing helpers }
     procedure TestParseOptFloatAbsentAndPresent;
@@ -978,8 +985,11 @@ begin
     F.HandleEvent(TabKey);
     AssertTrue('tab to c', F.FocusedField = C);
     F.HandleEvent(TabKey);
-    { Wrap, or the last field is a trap. }
-    AssertTrue('wraps to a', F.FocusedField = A);
+    { NON-WRAPPING: the modal owns the ring (fields, then its footer CTAs), so
+      the form declines Tab at its last stop rather than wrapping. }
+    AssertTrue('tab at the last field leaves focus there', F.FocusedField = C);
+    AssertFalse('and the key is declined for the modal to take',
+      F.HandleEvent(TabKey));
   finally
     F.Free;
   end;
@@ -1309,6 +1319,106 @@ begin
   AssertFalse('so it has no value', Has);
   AssertTrue('a whole number parses', ParseOptInt('42', V, Has));
   AssertEquals('with its value', 42, V);
+end;
+
+procedure TFormTest.TestTabSkipsReadOnlyFields;
+var
+  F: TForm;
+  A, RO, C: TTextField;
+begin
+  F := TForm.Create(FTheme);
+  try
+    A := TTextField.Create(F, 'a');
+    RO := TTextField.Create(F, 'ro');
+    RO.ReadOnly := True;
+    C := TTextField.Create(F, 'c');
+    AssertTrue('starts on a', F.FocusedField = A);
+    F.HandleEvent(TabKey);
+    { The read-only field is a value to read, not an editable stop: a cursor
+      that types nothing is worse than no cursor. }
+    AssertTrue('tab skips the read-only field', F.FocusedField = C);
+    F.HandleEvent(TabKey);
+    { Non-wrapping at the end (the modal's ring takes over there); what matters
+      here is that the read-only field is NEVER a landing spot. }
+    AssertTrue('and the read-only field is never focused',
+      F.FocusedField <> RO);
+  finally
+    F.Free;
+  end;
+end;
+
+procedure TFormTest.TestShiftTabSkipsReadOnlyFields;
+var
+  F: TForm;
+  A, RO, C: TTextField;
+  E: TInputEvent;
+begin
+  F := TForm.Create(FTheme);
+  try
+    A := TTextField.Create(F, 'a');
+    RO := TTextField.Create(F, 'ro');
+    RO.ReadOnly := True;
+    C := TTextField.Create(F, 'c');
+    F.FocusNext;            { a -> c }
+    AssertTrue('on c', F.FocusedField = C);
+    E := Default(TInputEvent);
+    E.Kind := ikKey;
+    E.Key.Kind := kkTab;
+    E.Key.Mods := [moShift];
+    F.HandleEvent(E);
+    AssertTrue('shift-tab skips back over the read-only field to a',
+      F.FocusedField = A);
+  finally
+    F.Free;
+  end;
+end;
+
+procedure TFormTest.TestFocusSeedSkipsALeadingReadOnlyField;
+var
+  F: TForm;
+  RO, B: TTextField;
+begin
+  F := TForm.Create(FTheme);
+  try
+    RO := TTextField.Create(F, 'ro');
+    RO.ReadOnly := True;
+    B := TTextField.Create(F, 'b');
+    F.Arrange(Rc(0, 0, 40, 10));
+    { The provider form's first field is a pick, but a form whose first field
+      were read-only must still seed focus on the first EDITABLE one. }
+    AssertTrue('the seed skips the read-only first field', F.FocusedField = B);
+    AssertTrue('and b carries the focus', B.Focused);
+  finally
+    F.Free;
+  end;
+end;
+
+procedure TFormTest.TestActionsRemainTabStopsBesideReadOnlyFields;
+var
+  F: TForm;
+  RO, T: TTextField;
+  A: TFormAction;
+begin
+  F := TForm.Create(FTheme);
+  try
+    RO := TTextField.Create(F, 'ro');
+    RO.ReadOnly := True;
+    T := TTextField.Create(F, 'name');
+    A := TFormAction.Create(F, 'save', 'save');
+    { Arrange first: the focus seed happens at layout time (see
+      TestFocusSeedSkipsALeadingReadOnlyField). Before it, FFocused is just 0. }
+    F.Arrange(Rc(0, 0, 40, 10));
+    { The read-only skip must not swallow the buttons: the tab order is the
+      editable fields plus the actions, in registration order. }
+    AssertTrue('starts on the editable field (not the read-only one)',
+      F.FocusedField = T);
+    F.FocusNext;
+    AssertTrue('tab reaches the action', F.FocusedField = A);
+    F.FocusNext;
+    AssertTrue('and wraps back to the editable field', F.FocusedField = T);
+  finally
+    F.Free;
+  end;
 end;
 
 initialization

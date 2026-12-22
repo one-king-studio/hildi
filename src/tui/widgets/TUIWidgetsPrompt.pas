@@ -15,9 +15,23 @@ uses
 type
   TPromptSubmittedEvent = procedure(const AText: string) of object;
 
+  { The marquee cadence: one display cell per interval while a read-only field
+    scrolls. Exported so a test can drive Advance at known times. }
+const
+  MarqueeIntervalMs = 150;
+  { Blank cells held at the end of the text before the marquee snaps back, so
+    the last characters are readable before the eye loses them. }
+  MarqueeGapCells = 3;
+
+type
   { A leaf widget: a prompt marker followed by an editable line. The cursor
     position is a grapheme-cluster index; the view scrolls horizontally so the
-    cursor stays visible. When inactive it ignores input and renders dimmed. }
+    cursor stays visible. When inactive it ignores input and renders dimmed.
+
+    MARQUEE: when Marquee is set and the text is wider than the control, the
+    view scrolls the text continuously (a read-only field has no caret to keep
+    in view, so the cursor-follow logic cannot expose the rest of the value).
+    The timer lives in Advance, like every other animation in the kit. }
   TPromptLine = class(TWidget)
   private
     FText: UnicodeString;
@@ -33,7 +47,12 @@ type
       whose value silently became asterisks would corrupt what it collected. }
     FMask: Boolean;
     FOnSubmit: TPromptSubmittedEvent;
+    FMarquee: Boolean;
+    FMarqueeCol: Integer;
     procedure SetActive(AValue: Boolean);
+    procedure SetMarquee(AValue: Boolean);
+    function TotalWidth: Integer;
+    procedure UpdateMarqueeAnimation;
     procedure InsertText(const ACh: UnicodeString);
     procedure Backspace;
     procedure DeleteForward;
@@ -43,6 +62,7 @@ type
     procedure Submit;
   public
     constructor Create(const APrompt: string = '> ');
+    destructor Destroy; override;
     { Clears the text and cursor; history is kept. }
     procedure Clear;
     { Replace the text and put the caret at its end. A FORM needs to seed a field
@@ -54,14 +74,24 @@ type
     procedure AddHistory(const AText: string);
     function Text: string;
     function Measure(const AAvail: TSize): TSize; override;
+    procedure Arrange(const ABounds: TRect); override;
     procedure Render(const S: ISurface); override;
     function HandleEvent(const E: TInputEvent): Boolean; override;
+    { Advances the marquee. True when the visible window moved, so the app
+      repaints only the frames that actually changed. }
+    function Advance(const ANowMs: Int64): Boolean; override;
+    function Animating: Boolean; override;
 
     property Active: Boolean read FActive write SetActive;
     property Prompt: UnicodeString read FPrompt write FPrompt;
     property Attr: TAttr read FAttr write FAttr;
     { Draw the text masked. The VALUE is still Text; only the glyphs change. }
     property Mask: Boolean read FMask write FMask;
+    { Scroll the text when it is wider than the control. For read-only fields:
+      with no caret there is nothing else to bring the tail into view. }
+    property Marquee: Boolean read FMarquee write SetMarquee;
+    { The first display column currently shown; 0 before any Advance. }
+    property MarqueeCol: Integer read FMarqueeCol;
     property OnSubmit: TPromptSubmittedEvent read FOnSubmit write FOnSubmit;
   end;
 
@@ -111,13 +141,53 @@ begin
   FAttr := DefaultAttr;
   FActive := True;
   FHistoryPos := 0;
+  FMarquee := False;
+  FMarqueeCol := 0;
   Clear;
+end;
+
+destructor TPromptLine.Destroy;
+begin
+  ClearAnimation;
+  inherited Destroy;
+end;
+
+function TPromptLine.TotalWidth: Integer;
+begin
+  Result := StringWidth(FPrompt) + StringWidth(FText);
+end;
+
+{ A marquee needs a timer only while the text is wider than the control AND
+  the marquee is on: anything else would keep the app's frame clock awake for
+  nothing. Registration happens on state changes (Marquee set, Arrange, text
+  changed), never per frame. }
+procedure TPromptLine.UpdateMarqueeAnimation;
+begin
+  if FMarquee and (FBounds.W > 0) and (TotalWidth > FBounds.W) then
+    SetAnimation(MarqueeIntervalMs)
+  else
+  begin
+    ClearAnimation;
+    if FMarqueeCol <> 0 then
+      FMarqueeCol := 0;
+  end;
+end;
+
+procedure TPromptLine.SetMarquee(AValue: Boolean);
+begin
+  if FMarquee = AValue then
+    Exit;
+  FMarquee := AValue;
+  FMarqueeCol := 0;
+  UpdateMarqueeAnimation;
 end;
 
 procedure TPromptLine.SetText(const AText: string);
 begin
   FText := UnicodeString(AText);
   FCursor := Length(FText);
+  FMarqueeCol := 0;
+  UpdateMarqueeAnimation;
 end;
 
 procedure TPromptLine.Clear;
@@ -293,7 +363,12 @@ begin
   for I := 0 to High(TextCells) do
     Inc(Total, TextCells[I].Width);
 
-  if CursorCol >= FBounds.W then
+  if FMarquee and (Total > FBounds.W) then
+    { MARQUEE: a read-only field has no caret to keep in view, so the cursor
+      logic below would park the window on the tail and hide the head. Scroll
+      through the text continuously instead, with a gap before it wraps. }
+    StartCol := FMarqueeCol
+  else if CursorCol >= FBounds.W then
     StartCol := CursorCol - FBounds.W + 1
   else if Total >= FBounds.W then
     StartCol := Total - FBounds.W + 1
@@ -337,6 +412,33 @@ begin
     S.Put(X, FBounds.Y, Cell);
   end;
   S.PopClip;
+end;
+
+procedure TPromptLine.Arrange(const ABounds: TRect);
+begin
+  inherited Arrange(ABounds);
+  { The control width changed: the marquee may now be needed, or may no
+    longer be. Re-evaluate the animation registration. }
+  UpdateMarqueeAnimation;
+end;
+
+function TPromptLine.Advance(const ANowMs: Int64): Boolean;
+var
+  Span, NewCol: Integer;
+begin
+  if not (FMarquee and (FBounds.W > 0) and (TotalWidth > FBounds.W)) then
+    Exit(False);
+  { One display cell per tick, then a gap of blank cells, then wrap. The gap
+    holds the tail on screen for a moment before it snaps back. }
+  Span := TotalWidth + MarqueeGapCells;
+  NewCol := Integer((ANowMs div MarqueeIntervalMs) mod Span);
+  Result := NewCol <> FMarqueeCol;
+  FMarqueeCol := NewCol;
+end;
+
+function TPromptLine.Animating: Boolean;
+begin
+  Result := FMarquee and (FBounds.W > 0) and (TotalWidth > FBounds.W);
 end;
 
 function TPromptLine.HandleEvent(const E: TInputEvent): Boolean;

@@ -29,6 +29,10 @@ type
     function CopySelection(const S: ISurface): Boolean; override;
     function Advance(const ANowMs: Int64): Boolean; override;
     function Animating: Boolean; override;
+    function FocusStep(AForward: Boolean): Boolean; override;
+    function FocusFirst(AFirst: Boolean): Boolean; override;
+    function HasFocus: Boolean; override;
+    procedure ClearFocus; override;
   end;
 
   TBoxStyle = record
@@ -142,6 +146,27 @@ begin
     Result := FChild.Animating
   else
     Result := False;
+end;
+
+function TSingleChild.FocusStep(AForward: Boolean): Boolean;
+begin
+  Result := (FChild <> nil) and FChild.FocusStep(AForward);
+end;
+
+function TSingleChild.FocusFirst(AFirst: Boolean): Boolean;
+begin
+  Result := (FChild <> nil) and FChild.FocusFirst(AFirst);
+end;
+
+function TSingleChild.HasFocus: Boolean;
+begin
+  Result := (FChild <> nil) and FChild.HasFocus;
+end;
+
+procedure TSingleChild.ClearFocus;
+begin
+  if FChild <> nil then
+    FChild.ClearFocus;
 end;
 
 { TPanel }

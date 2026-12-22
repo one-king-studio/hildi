@@ -38,6 +38,11 @@ type
     procedure TestInactiveIgnoresInput;
     procedure TestEmptySubmitIgnored;
     procedure TestRenderShowsCursorReversed;
+    { A read-only field's long value scrolls: the marquee is what exposes the
+      tail when there is no caret to follow. }
+    procedure TestMarqueeScrollsAWideValue;
+    procedure TestMarqueeIsInertWhenTheValueFits;
+    procedure TestMarqueeOffKeepsTheCursorInView;
   end;
 
 implementation
@@ -169,6 +174,75 @@ begin
   finally
     Surface.Free;
   end;
+end;
+
+procedure TPromptLineTest.TestMarqueeScrollsAWideValue;
+var
+  R: TRect;
+begin
+  { A read-only field has no caret to keep in view, so a value wider than the
+    control would otherwise be stuck showing its tail. Marquee scrolls it. }
+  FPrompt.SetText('abcdefghijklmnopqrstuvwxyz');
+  FPrompt.Marquee := True;
+  R := Default(TRect);
+  R.X := 0;
+  R.Y := 0;
+  R.W := 12;
+  R.H := 1;
+  FPrompt.Arrange(R);
+  AssertTrue('animating while it overflows', FPrompt.Animating);
+  AssertEquals('starts at column 0', 0, FPrompt.MarqueeCol);
+
+  { One interval: the window has moved one cell. }
+  AssertTrue('advance moved the window', FPrompt.Advance(MarqueeIntervalMs));
+  AssertEquals('one cell in', 1, FPrompt.MarqueeCol);
+
+  { At 3 intervals it is 3 cells in. }
+  FPrompt.Advance(MarqueeIntervalMs * 3);
+  AssertEquals('three cells in', 3, FPrompt.MarqueeCol);
+
+  { The marquee wraps after the text plus the gap, so it never sits at the end
+    forever: at one full span it is back to column 0. The prompt is '> ' (2
+    cells), the value 26 letters, and the gap MarqueeGapCells. }
+  FPrompt.Advance(MarqueeIntervalMs * (2 + 26 + MarqueeGapCells));
+  AssertEquals('wrapped back to the start', 0, FPrompt.MarqueeCol);
+end;
+
+procedure TPromptLineTest.TestMarqueeIsInertWhenTheValueFits;
+var
+  R: TRect;
+begin
+  { A value that fits has nothing to scroll: the marquee must not register an
+    animation (which would keep the app ticking for nothing). }
+  FPrompt.SetText('short');
+  FPrompt.Marquee := True;
+  R := Default(TRect);
+  R.X := 0;
+  R.Y := 0;
+  R.W := 40;
+  R.H := 1;
+  FPrompt.Arrange(R);
+  AssertFalse('not animating when it fits', FPrompt.Animating);
+  AssertFalse('advance does nothing', FPrompt.Advance(MarqueeIntervalMs * 5));
+  AssertEquals('still at column 0', 0, FPrompt.MarqueeCol);
+end;
+
+procedure TPromptLineTest.TestMarqueeOffKeepsTheCursorInView;
+var
+  R: TRect;
+begin
+  { Default (editable field): no marquee. A wide value stays anchored on the
+    caret and Advance does nothing. }
+  FPrompt.SetText('abcdefghijklmnopqrstuvwxyz');
+  R := Default(TRect);
+  R.X := 0;
+  R.Y := 0;
+  R.W := 12;
+  R.H := 1;
+  FPrompt.Arrange(R);
+  AssertFalse('not animating without Marquee', FPrompt.Animating);
+  AssertFalse('advance does nothing', FPrompt.Advance(MarqueeIntervalMs * 5));
+  AssertEquals('marquee column stays 0', 0, FPrompt.MarqueeCol);
 end;
 
 initialization

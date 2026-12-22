@@ -52,6 +52,23 @@ type
     { True while this widget (or a descendant) has time-based content. The app
       uses it to decide whether to schedule the next frame at all. }
     function Animating: Boolean; virtual;
+    { TAB RING. Move focus one focusable stop forward (AForward) or backward
+      inside THIS widget's own stops. Returns True when focus moved; False when
+      there is no further stop in that direction - which is the signal a host
+      (a TModal) uses to hand Tab to its footer CTAs instead. Deliberately
+      NON-wrapping: a wrap inside the content would make the footer unreachable
+      by keyboard. A widget with no focusable stops (a list with a selection
+      index, a button-less panel) answers False. }
+    function FocusStep(AForward: Boolean): Boolean; virtual;
+    { Put focus on the first (AFirst) or last stop inside this widget. False
+      when it has none. }
+    function FocusFirst(AFirst: Boolean): Boolean; virtual;
+    { True when focus is currently inside this widget (a caret, a highlighted
+      field). }
+    function HasFocus: Boolean; virtual;
+    { Drop focus from anything inside this widget, so a host can move focus to
+      chrome of its own (a modal's footer CTAs) without two highlights showing. }
+    procedure ClearFocus; virtual;
     { Register this widget's animation at AIntervalMs with the process clock, or
       clear it (0/nil). Registration is the app's demand signal and its frame
       rate; call it on discrete state changes, never per frame. }
@@ -114,6 +131,12 @@ type
     function CopySelection(const S: ISurface): Boolean; override;
     function Advance(const ANowMs: Int64): Boolean; override;
     function Animating: Boolean; override;
+    { Focus-ring forwarding: a container has stops iff one of its visible
+      children does, in Add order. }
+    function FocusStep(AForward: Boolean): Boolean; override;
+    function FocusFirst(AFirst: Boolean): Boolean; override;
+    function HasFocus: Boolean; override;
+    procedure ClearFocus; override;
   end;
 
 implementation
@@ -188,6 +211,31 @@ end;
 function TWidget.Animating: Boolean;
 begin
   Result := False;
+end;
+
+function TWidget.FocusStep(AForward: Boolean): Boolean;
+begin
+  { A leaf with no focusable stops: nothing to move to. }
+  if AForward then
+    ;
+  Result := False;
+end;
+
+function TWidget.FocusFirst(AFirst: Boolean): Boolean;
+begin
+  if AFirst then
+    ;
+  Result := False;
+end;
+
+function TWidget.HasFocus: Boolean;
+begin
+  Result := False;
+end;
+
+procedure TWidget.ClearFocus;
+begin
+  { A widget with no focusable stops has nothing to clear. }
 end;
 
 procedure TWidget.SetAnimation(AIntervalMs: Integer);
@@ -541,6 +589,73 @@ begin
     if FWidgets[I].Visible and FWidgets[I].Animating then
       Exit(True);
   Result := False;
+end;
+
+function TContainer.FocusStep(AForward: Boolean): Boolean;
+var
+  I: Integer;
+begin
+  { Children in Add order = reading order. A child that holds focus steps
+    inside itself first; when it reports the end of its own stops, the next
+    visible child with stops takes over. }
+  for I := 0 to FCount - 1 do
+    if FWidgets[I].Visible and FWidgets[I].HasFocus then
+    begin
+      if FWidgets[I].FocusStep(AForward) then
+        Exit(True);
+      Break;
+    end;
+  if AForward then
+  begin
+    for I := 0 to FCount - 1 do
+      if FWidgets[I].Visible and FWidgets[I].FocusFirst(True) then
+        Exit(True);
+  end
+  else
+  begin
+    for I := FCount - 1 downto 0 do
+      if FWidgets[I].Visible and FWidgets[I].FocusFirst(False) then
+        Exit(True);
+  end;
+  Result := False;
+end;
+
+function TContainer.FocusFirst(AFirst: Boolean): Boolean;
+var
+  I: Integer;
+begin
+  if AFirst then
+  begin
+    for I := 0 to FCount - 1 do
+      if FWidgets[I].Visible and FWidgets[I].FocusFirst(True) then
+        Exit(True);
+  end
+  else
+  begin
+    for I := FCount - 1 downto 0 do
+      if FWidgets[I].Visible and FWidgets[I].FocusFirst(False) then
+        Exit(True);
+  end;
+  Result := False;
+end;
+
+function TContainer.HasFocus: Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to FCount - 1 do
+    if FWidgets[I].Visible and FWidgets[I].HasFocus then
+      Exit(True);
+  Result := False;
+end;
+
+procedure TContainer.ClearFocus;
+var
+  I: Integer;
+begin
+  for I := 0 to FCount - 1 do
+    if FWidgets[I].Visible then
+      FWidgets[I].ClearFocus;
 end;
 
 end.

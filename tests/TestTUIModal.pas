@@ -59,6 +59,24 @@ type
   public
     LastKey: string;
     procedure FooterClicked(const AKey: string); override;
+    { Introspection for the ring: 0 = no CTA focused, 1..N = index + 1. }
+    function FooterFocusAt: Integer;
+    function FooterFocusIsSet: Boolean;
+  end;
+
+  { A content widget with focus stops, so the RING can be exercised from the
+    outside: Tab walks the stops, then the footer CTAs, then wraps. }
+  TFocusProbe = class(TWidget)
+  private
+    FAt: Integer;      // 0..N-1, or -1 = none focused
+    FStops: Integer;
+  public
+    constructor Create(AStops: Integer);
+    function FocusStep(AForward: Boolean): Boolean; override;
+    function FocusFirst(AFirst: Boolean): Boolean; override;
+    function HasFocus: Boolean; override;
+    procedure ClearFocus; override;
+    property At: Integer read FAt;
   end;
 
   TModalTest = class(TTestCase)
@@ -94,6 +112,15 @@ type
     procedure TestScrollableContentIsWrappedAndArranged;
     procedure TestContentIsNotGivenTheFooterRows;
     procedure TestFooterSurvivesContentThatPaintsOverIt;
+
+    { The tab ring: content stops then the footer CTAs, and a focused CTA fires
+      on Enter - the same effect as a click on it. }
+    procedure TestTabWalksContentStopsThenFooterCtas;
+    procedure TestShiftTabWalksTheRingBackwards;
+    procedure TestEnterFiresTheFocusedFooterCta;
+    procedure TestSpaceFiresTheFocusedFooterCta;
+    procedure TestFooterCtaFocusIsVisible;
+    procedure TestRingWithoutContentStopsCyclesTheFooterOnly;
   end;
 
 implementation
@@ -166,6 +193,63 @@ end;
 procedure TProbeModal.FooterClicked(const AKey: string);
 begin
   LastKey := AKey;
+end;
+
+function TProbeModal.FooterFocusAt: Integer;
+begin
+  Result := FooterFocusIndex;
+end;
+
+function TProbeModal.FooterFocusIsSet: Boolean;
+begin
+  Result := FooterHasFocus;
+end;
+
+{ TFocusProbe }
+
+constructor TFocusProbe.Create(AStops: Integer);
+begin
+  inherited Create;
+  FStops := AStops;
+  FAt := -1;
+end;
+
+function TFocusProbe.FocusStep(AForward: Boolean): Boolean;
+var
+  N: Integer;
+begin
+  { NON-WRAPPING, like every stop: at its own end it declines so the modal's
+    footer takes the next Tab. }
+  N := FAt;
+  if AForward then
+    Inc(N)
+  else
+    Dec(N);
+  if (N < 0) or (N >= FStops) then
+    Exit(False);
+  FAt := N;
+  Result := True;
+end;
+
+function TFocusProbe.FocusFirst(AFirst: Boolean): Boolean;
+begin
+  if FStops = 0 then
+    Exit(False);
+  if AFirst then
+    FAt := 0
+  else
+    FAt := FStops - 1;
+  Result := True;
+end;
+
+function TFocusProbe.HasFocus: Boolean;
+begin
+  Result := FAt >= 0;
+end;
+
+procedure TFocusProbe.ClearFocus;
+begin
+  FAt := -1;
 end;
 
 { TModalTest }
@@ -535,6 +619,179 @@ begin
   finally
     M.Free;
     S.Free;
+  end;
+end;
+
+{ --- The tab ring --- }
+
+function RingTabKey: TInputEvent;
+begin
+  Result := Default(TInputEvent);
+  Result.Kind := ikKey;
+  Result.Key.Kind := kkTab;
+end;
+
+function RingShiftTabKey: TInputEvent;
+begin
+  Result := RingTabKey;
+  Result.Key.Mods := [moShift];
+end;
+
+function RingEnterKey: TInputEvent;
+begin
+  Result := Default(TInputEvent);
+  Result.Kind := ikKey;
+  Result.Key.Kind := kkEnter;
+end;
+
+function RingSpaceKey: TInputEvent;
+begin
+  Result := Default(TInputEvent);
+  Result.Kind := ikKey;
+  Result.Key.Kind := kkChar;
+  Result.Key.Ch := ' ';
+end;
+
+procedure TModalTest.TestTabWalksContentStopsThenFooterCtas;
+var
+  M: TProbeModal;
+  C: TFocusProbe;
+begin
+  { ONE ring: the content's stops first, then the footer CTAs, then wrap. }
+  C := TFocusProbe.Create(2);
+  M := TProbeModal.Create(FTheme, C, False);
+  try
+    M.SetFooter('enter accept   esc deny');
+    M.Arrange(Rc(0, 0, 40, 12));
+    M.HandleEvent(RingTabKey);
+    AssertEquals('first content stop', 0, C.At);
+    AssertFalse('the footer is not focused yet', M.FooterFocusIsSet);
+    M.HandleEvent(RingTabKey);
+    AssertEquals('second content stop', 1, C.At);
+    M.HandleEvent(RingTabKey);
+    AssertEquals('then the first footer CTA', 1, M.FooterFocusAt);
+    AssertFalse('and the content focus is cleared', C.HasFocus);
+    M.HandleEvent(RingTabKey);
+    AssertEquals('then the second footer CTA', 2, M.FooterFocusAt);
+    M.HandleEvent(RingTabKey);
+    AssertFalse('then wrap out of the footer', M.FooterFocusIsSet);
+    AssertEquals('back at the first content stop', 0, C.At);
+  finally
+    M.Free;
+  end;
+end;
+
+procedure TModalTest.TestShiftTabWalksTheRingBackwards;
+var
+  M: TProbeModal;
+  C: TFocusProbe;
+begin
+  C := TFocusProbe.Create(2);
+  M := TProbeModal.Create(FTheme, C, False);
+  try
+    M.SetFooter('enter accept   esc deny');
+    M.Arrange(Rc(0, 0, 40, 12));
+    M.HandleEvent(RingTabKey);          { first content stop }
+    { Shift+Tab from the first stop wraps backwards into the LAST CTA. }
+    M.HandleEvent(RingShiftTabKey);
+    AssertEquals('backwards into the last footer CTA', 2, M.FooterFocusAt);
+    M.HandleEvent(RingShiftTabKey);
+    AssertEquals('then the first footer CTA', 1, M.FooterFocusAt);
+    M.HandleEvent(RingShiftTabKey);
+    AssertEquals('then the last content stop', 1, C.At);
+  finally
+    M.Free;
+  end;
+end;
+
+procedure TModalTest.TestEnterFiresTheFocusedFooterCta;
+var
+  M: TProbeModal;
+begin
+  M := TProbeModal.Create(FTheme);
+  try
+    M.SetFooter('enter accept   esc deny');
+    M.Arrange(Rc(0, 0, 40, 12));
+    M.HandleEvent(RingTabKey);          { no content: the ring is the footer }
+    AssertEquals('first CTA focused', 1, M.FooterFocusAt);
+    M.HandleEvent(RingEnterKey);
+    AssertEquals('Enter fired the focused CTA', 'enter', M.LastKey);
+    M.HandleEvent(RingTabKey);
+    M.HandleEvent(RingEnterKey);
+    AssertEquals('and the second one on the next Tab', 'esc', M.LastKey);
+  finally
+    M.Free;
+  end;
+end;
+
+procedure TModalTest.TestSpaceFiresTheFocusedFooterCta;
+var
+  M: TProbeModal;
+begin
+  M := TProbeModal.Create(FTheme);
+  try
+    M.SetFooter('enter accept   esc deny');
+    M.Arrange(Rc(0, 0, 40, 12));
+    M.HandleEvent(RingTabKey);
+    M.HandleEvent(RingSpaceKey);
+    AssertEquals('Space fires the focused CTA', 'enter', M.LastKey);
+  finally
+    M.Free;
+  end;
+end;
+
+procedure TModalTest.TestFooterCtaFocusIsVisible;
+var
+  M: TProbeModal;
+  S: TSurfaceMemory;
+  X, Col: Integer;
+  Before, After: Byte;
+begin
+  M := TProbeModal.Create(FTheme);
+  try
+    M.SetFooter('enter accept   esc deny');
+    S := RenderAt(M, 50, 16, 50, 16);
+    { Find the CTA's column by CELLS, not by a byte offset: the row starts with
+      the multibyte border glyphs, so Pos() on a UTF-8 string would be wrong. }
+    Col := -1;
+    for X := 0 to 49 do
+      if UnicodeString(S.CellAt(X, 14).Ch) = 'a' then
+      begin
+        Col := X;
+        Break;
+      end;
+    AssertTrue('the CTA is drawn', Col >= 0);
+    Before := S.CellAt(Col, 14).Attr.Fg;
+    S.Free;
+    M.HandleEvent(RingTabKey);
+    S := RenderAt(M, 50, 16, 50, 16);
+    After := S.CellAt(Col, 14).Attr.Fg;
+    AssertEquals('the focused CTA is in the accent colour',
+      DarkTheme.Accent.Fg, After);
+    AssertTrue('and it is visibly different from unfocused', Before <> After);
+  finally
+    S.Free;
+    M.Free;
+  end;
+end;
+
+procedure TModalTest.TestRingWithoutContentStopsCyclesTheFooterOnly;
+var
+  M: TProbeModal;
+begin
+  M := TProbeModal.Create(FTheme);
+  try
+    M.SetFooter('enter accept   esc deny');
+    M.Arrange(Rc(0, 0, 40, 12));
+    M.HandleEvent(RingTabKey);
+    AssertEquals('first CTA', 1, M.FooterFocusAt);
+    M.HandleEvent(RingTabKey);
+    AssertEquals('second CTA', 2, M.FooterFocusAt);
+    M.HandleEvent(RingTabKey);
+    AssertEquals('wraps within the footer when there is no content', 1,
+      M.FooterFocusAt);
+  finally
+    M.Free;
   end;
 end;
 
