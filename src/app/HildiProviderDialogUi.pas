@@ -339,7 +339,11 @@ end;
 
 function TProviderModal.HandleEvent(const E: TInputEvent): Boolean;
 begin
-  { The rows first, so the arrows move the selection. }
+  { The footer ring first: Tab and a focused CTA's Enter are the modal's, and a
+    subclass that returned before them left a focused CTA unable to fire. }
+  if FooterRingKey(E) then
+    Exit(True);
+  { The rows next, so the arrows move the selection. }
   if FRows.HandleEvent(E) then
     Exit(True);
   if E.Kind = ikKey then

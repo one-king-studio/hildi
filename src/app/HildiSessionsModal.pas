@@ -383,6 +383,10 @@ function TSessionsModal.HandleEvent(const E: TInputEvent): Boolean;
 var
   Id: string;
 begin
+  { The footer ring first: Tab and a focused CTA's Enter are the modal's. But
+    NOT while a rename is being typed: keys there belong to the name. }
+  if (not FRenaming) and FooterRingKey(E) then
+    Exit(True);
   Result := True;
   if E.Kind <> ikKey then
     Exit(False);

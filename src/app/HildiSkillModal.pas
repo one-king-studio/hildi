@@ -439,6 +439,9 @@ end;
 
 function TSkillModal.HandleEvent(const E: TInputEvent): Boolean;
 begin
+  { The footer ring first: Tab and a focused CTA's Enter are the modal's. }
+  if FooterRingKey(E) then
+    Exit(True);
   Result := False;
   if E.Kind = ikKey then
     case E.Key.Kind of

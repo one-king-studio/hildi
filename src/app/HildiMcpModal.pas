@@ -551,7 +551,10 @@ end;
 
 function TMcpModal.HandleEvent(const E: TInputEvent): Boolean;
 begin
-  { The rows first, so arrows move the selection; the modal keeps the rest. }
+  { The footer ring first: Tab and a focused CTA's Enter are the modal's. }
+  if FooterRingKey(E) then
+    Exit(True);
+  { The rows next, so arrows move the selection; the modal keeps the rest. }
   if FRows.HandleEvent(E) then
     Exit(True);
   if E.Kind = ikKey then
