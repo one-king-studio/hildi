@@ -39,6 +39,7 @@ type
     function Key: string; override;
     function DisplayName: string; override;
     function DefaultEndpoint: string; override;
+    function FixedConnection: Boolean; override;
     function ModelsUrl(const AChatEndpoint: string): string; override;
     function ParseModels(const ABody: string;
       out AModels: TProviderModelArray; out AError: string): Boolean; override;
@@ -56,6 +57,7 @@ type
     function Key: string; override;
     function DisplayName: string; override;
     function DefaultEndpoint: string; override;
+    function FixedConnection: Boolean; override;
     function ModelsNeedKey: Boolean; override;
     function ModelsUrl(const AChatEndpoint: string): string; override;
     function ParseModels(const ABody: string;
@@ -210,12 +212,19 @@ end;
 
 function TFireworksProvider.DisplayName: string;
 begin
-  Result := 'Fireworks';
+  { The label the provider picker shows, so it is the operator's name. }
+  Result := 'Fireworks.ai';
 end;
 
 function TFireworksProvider.DefaultEndpoint: string;
 begin
   Result := 'https://api.fireworks.ai/inference/v1/chat/completions';
+end;
+
+function TFireworksProvider.FixedConnection: Boolean;
+begin
+  { Fireworks' own service: the operator configures a key, not a URL. }
+  Result := True;
 end;
 
 function TFireworksProvider.ModelsUrl(const AChatEndpoint: string): string;
@@ -318,6 +327,12 @@ end;
 function TOpenRouterProvider.DefaultEndpoint: string;
 begin
   Result := 'https://openrouter.ai/api/v1/chat/completions';
+end;
+
+function TOpenRouterProvider.FixedConnection: Boolean;
+begin
+  { OpenRouter is a hosted service: the endpoint is theirs. }
+  Result := True;
 end;
 
 function TOpenRouterProvider.ModelsNeedKey: Boolean;
@@ -447,7 +462,9 @@ end;
 
 function TOpenAIProvider.DisplayName: string;
 begin
-  Result := 'OpenAI';
+  { This adapter is the OpenAI-compatible dialect, which is also what a
+    self-hosted or proxied endpoint speaks - the pick names it accordingly. }
+  Result := 'OpenAI Compatible';
 end;
 
 function TOpenAIProvider.DefaultEndpoint: string;

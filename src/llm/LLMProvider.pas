@@ -80,6 +80,10 @@ type
     function DisplayName: string; virtual; abstract;
     { The chat endpoint used when a row leaves it empty. }
     function DefaultEndpoint: string; virtual; abstract;
+    { True when this vendor is a FIXED connection: the endpoint IS the vendor's
+      service, so the operator configures only a key. False means the endpoint
+      is the operator's own - an OpenAI-compatible server, a proxy, a mirror. }
+    function FixedConnection: Boolean; virtual;
     { Whether the catalogue requires a key. OpenRouter's does not, and demanding
       one would make browsing impossible for an install with no key stored. }
     function ModelsNeedKey: Boolean; virtual;
@@ -225,6 +229,13 @@ begin
 end;
 
 { --- TLLMProvider -------------------------------------------------------- }
+
+function TLLMProvider.FixedConnection: Boolean;
+begin
+  { The default is NOT fixed: an adapter that does not say its endpoint is
+    vendor-owned must let the operator point it somewhere. }
+  Result := False;
+end;
 
 function TLLMProvider.ModelsNeedKey: Boolean;
 begin

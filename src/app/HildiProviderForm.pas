@@ -1,17 +1,20 @@
 unit HildiProviderForm;
 { The add/edit form for a provider, built on the shared form widgets.
 
-  THIS UNIT USED TO HAND-ROLL EVERYTHING: a TContainer of TPromptLines, an
-  index-based focus cycle with a wrap, validation living in the widget, a
-  SetError/SetBusy pair, and a RenderContent override to paint the message. That
-  was ~400 lines duplicating what TUIWidgetsForm now provides.
+  THE PROVIDER TYPE COMES FIRST. It is the one choice that decides the rest:
+  Fireworks.ai and OpenRouter are FIXED connections - their name and base URL
+  are facts, so the form fills them in and shows them read-only, leaving only
+  the API key to type. OpenAI Compatible is pointed at an endpoint of the
+  operator's own, so its name and base URL are editable.
 
-  What is left is only what is genuinely provider-specific: the field list, the
-  cross-field rules, and the two host-facing callbacks (error and busy). Focus,
-  submission, validation and error rendering belong to TForm and its fields.
+  There is NO MODEL FIELD: a model belongs to an agent (the behaviour), not to
+  the connection, and is configured in the agent form.
 
-  The PUBLIC CONTRACT IS UNCHANGED so the host keeps compiling: Create,
-  LoadFrom, Result_, SetError, SetBusy, OnAction. }
+  Labels and the title are Title Case, like the rest of the dialogs.
+
+  What is left here is only what is genuinely provider-specific: the field list,
+  the cross-field rules, and the two host-facing callbacks (error and busy).
+  Focus, submission, validation and error rendering belong to TForm. }
 
 {$mode delphi}{$H+}
 
@@ -32,6 +35,8 @@ type
     Name: string;
     Key: string;
     Endpoint: string;
+    { Preserved from the row on an edit: the form no longer shows a model (it
+      belongs to an agent), so an edit must not erase what is stored. }
     Model: string;
     Secret: string;
     { True when the operator typed a key. False leaves any stored key alone. }
@@ -43,11 +48,15 @@ type
   TProviderForm = class(TModal)
   private
     FForm: TForm;
-    FName: TTextField;
     FKey: TPickField;
+    FName: TTextField;
     FEndpoint: TTextField;
-    FModel: TTextField;
     FSecret: TSecretField;
+    FModelValue: string;
+    { The provider key whose defaults were last applied, so a change of pick
+      is noticed once and switching away from a fixed vendor can clear the
+      values it filled in. }
+    FAppliedKey: string;
     FEditing: Boolean;
     FError: string;
     FBusy: Boolean;
@@ -55,6 +64,8 @@ type
     procedure RefreshFooter;
     procedure OnFormSubmit(const AValues: TFieldValueArray);
     procedure OnFormInvalid;
+    procedure OnFormDirty;
+    procedure ApplyProviderDefaults;
   public
     { AKeys is the list of registered provider slugs the form may offer. }
     constructor Create(const ATheme: TTheme; const AKeys: TStringArray;
@@ -68,6 +79,7 @@ type
     procedure SetError(const AText: string);
     procedure SetBusy(AValue: Boolean);
     property Error_: string read FError;
+    property Form: TForm read FForm;
     property OnAction: TProviderFormAction read FOnAction write FOnAction;
     function HandleEvent(const E: TInputEvent): Boolean; override;
   protected
@@ -100,40 +112,52 @@ begin
   end;
 end;
 
-const
-  FieldCount = 5;
-
 constructor TProviderForm.Create(const ATheme: TTheme;
   const AKeys: TStringArray; AEditing: Boolean);
+var
+  Labels: TStringArray;
+  I: Integer;
+  P: TLLMProvider;
 begin
   FEditing := AEditing;
+  FModelValue := '';
+  FAppliedKey := '';
   FForm := TForm.Create(ATheme);
-  { Fields register with the form at construction; a duplicate name is refused
-    there rather than discovered at submit. }
+
+  { FIRST: the provider type. A PICK, not a text box - the slug must be one
+    this build can speak. The VALUES are the slugs; the LABELS are the vendors'
+    display names ("Fireworks.ai", "OpenRouter", "OpenAI Compatible"). }
+  SetLength(Labels, Length(AKeys));
+  for I := 0 to High(AKeys) do
+  begin
+    P := ProviderByKey(AKeys[I]);
+    if P <> nil then
+      Labels[I] := P.DisplayName
+    else
+      Labels[I] := AKeys[I];
+  end;
+  FKey := TPickField.Create(FForm, 'provider');
+  FKey.LabelText := 'Provider (ctrl+r)';
+  FKey.SetLabelledItems(AKeys, Labels);
+
   FName := TTextField.Create(FForm, 'name');
-  FName.LabelText := 'name';
+  FName.LabelText := 'Name';
   FName.Required := True;
 
-  { A PICK, not a text box: the slug must be one this build can speak. }
-  FKey := TPickField.Create(FForm, 'provider');
-  FKey.LabelText := 'provider (ctrl+r)';
-  FKey.SetItems(AKeys);
-
   FEndpoint := TTextField.Create(FForm, 'endpoint');
-  FEndpoint.LabelText := 'endpoint';
-  FModel := TTextField.Create(FForm, 'model');
-  FModel.LabelText := 'model';
+  FEndpoint.LabelText := 'Base URL';
+
   { Masked by the field itself; Clear() exists because '' cannot mean both
     "leave it" and "delete it". }
   FSecret := TSecretField.Create(FForm, 'secret');
-  FSecret.LabelText := 'api key (ctrl+x to clear)';
+  FSecret.LabelText := 'API Key (ctrl+x to clear)';
 
   { NO AddField here. Each field registered itself in its own Create (TFormField.
     Create calls AForm.AddField(Self)), and AddField RAISES on a duplicate name -
-    so these five lines made the dialog die the moment it opened. The form's own
-    comment above already says fields register at construction. }
+    so explicit AddField calls made the dialog die the moment it opened. }
   FForm.OnSubmit := OnFormSubmit;
   FForm.OnInvalid := OnFormInvalid;
+  FForm.OnDirty := OnFormDirty;
 
   { SCROLLABLE: a form taller than the dialog scrolls instead of clip-
     ping. The bar only appears on overflow (smAuto) and sits on the right
@@ -142,10 +166,12 @@ begin
   inherited Create(ATheme, FForm, True);
   SetMaxWidth(FormMaxWidth);
   if AEditing then
-    SetTitle('edit provider')
+    SetTitle('Edit Provider')
   else
-    SetTitle('add provider');
+    SetTitle('Add Provider');
   RefreshFooter;
+  { The first selection decides the rest of the form. }
+  ApplyProviderDefaults;
 end;
 
 destructor TProviderForm.Destroy;
@@ -163,14 +189,74 @@ begin
     SetFooter('enter add   esc cancel');
 end;
 
+{ Fill the KNOWN fields from the selected provider and lock them, or unlock
+  them for a provider the operator has to configure (OpenAI Compatible). }
+procedure TProviderForm.ApplyProviderDefaults;
+var
+  Key: string;
+  P, Prev: TLLMProvider;
+begin
+  Key := FKey.Value;
+  if Key = FAppliedKey then
+    Exit;
+  P := ProviderByKey(Key);
+  if (P <> nil) and P.FixedConnection then
+  begin
+    { A known vendor: the name and base URL are facts, filled in and locked. }
+    FName.SetValue(P.DisplayName);
+    FEndpoint.SetValue(P.DefaultEndpoint);
+    FName.ReadOnly := True;
+    FEndpoint.ReadOnly := True;
+  end
+  else
+  begin
+    FName.ReadOnly := False;
+    FEndpoint.ReadOnly := False;
+    { Switching away from a fixed vendor: do not leave its name and URL in
+      fields the operator can now edit. Clear them - but only when they still
+      hold the old vendor's values, so nothing typed is lost. }
+    Prev := nil;
+    if FAppliedKey <> '' then
+      Prev := ProviderByKey(FAppliedKey);
+    if (Prev <> nil) and Prev.FixedConnection then
+    begin
+      if FName.Value = Prev.DisplayName then
+        FName.SetValue('');
+      if FEndpoint.Value = Prev.DefaultEndpoint then
+        FEndpoint.SetValue('');
+    end;
+  end;
+  FAppliedKey := Key;
+end;
+
+procedure TProviderForm.OnFormDirty;
+begin
+  { Any field changed. The only thing this form reacts to is the provider
+    pick: it decides the known fields. }
+  ApplyProviderDefaults;
+end;
+
 procedure TProviderForm.LoadFrom(const ARow: TProviderRow);
 begin
   { SetValue, not typed text: the field's job is to hold a string, and a form
     seeding a field is not the same operation as the operator typing into it. }
-  FName.SetValue(ARow.Name);
+  FModelValue := ARow.Model;
   FKey.SetValue(ARow.Key);
-  FEndpoint.SetValue(ARow.Endpoint);
-  FModel.SetValue(ARow.Model);
+  if (ARow.Key <> '') and (FKey.Value <> ARow.Key) then
+  begin
+    { A key this build does not register (an unusable row): keep it selectable
+      so an edit does not silently turn the row into some other provider. }
+    FKey.AppendItem(ARow.Key, ARow.Key);
+    FKey.SetValue(ARow.Key);
+  end;
+  { Re-apply for the loaded key: a fixed vendor gets its known fields, an
+    editable one gets the row's own values. }
+  FAppliedKey := '';
+  ApplyProviderDefaults;
+  if not FName.ReadOnly then
+    FName.SetValue(ARow.Name);
+  if not FEndpoint.ReadOnly then
+    FEndpoint.SetValue(ARow.Endpoint);
 end;
 
 procedure TProviderForm.SetError(const AText: string);
@@ -189,7 +275,7 @@ begin
   Result.Name := Trim(FName.Value);
   Result.Key := Trim(FKey.Value);
   Result.Endpoint := Trim(FEndpoint.Value);
-  Result.Model := Trim(FModel.Value);
+  Result.Model := FModelValue;
   Result.Secret := FSecret.Value;
   Result.SecretSet := Result.Secret <> '';
   Result.SecretClear := FSecret.WantsClear;
@@ -236,6 +322,8 @@ begin
       if (E.Key.Ch = 'r') or (E.Key.Ch = 'R') then
       begin
         FKey.Cycle(1);
+        { Cycle does not notify the form, so apply the pick's defaults here. }
+        ApplyProviderDefaults;
         Exit(True);
       end;
       if FEditing and ((E.Key.Ch = 'x') or (E.Key.Ch = 'X')) then
@@ -270,8 +358,6 @@ begin
   { A message the FORM cannot know: the host's connection check. Field-level
     errors are painted by the fields themselves. }
   Inner := InnerRect;
-  { BELOW THE FORM'S REAL HEIGHT, as the agent form does. FieldCount was a
-    guess of two rows per field, before the form had padding and gaps. }
   Y := FForm.Bounds.Y + FForm.Bounds.H;
   if Y < Inner.Y + Inner.H then
   begin

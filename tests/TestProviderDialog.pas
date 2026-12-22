@@ -11,7 +11,7 @@ interface
 
 uses
   SysUtils, fpcunit, testregistry, HildiStore, HildiProviderDialog,
-  TUITheme, HildiProviderForm;
+  TUIBase, TUIInput, TUITheme, TUIWidgetsForm, HildiProviderForm;
 
 type
   TProviderDialogTest = class(TTestCase)
@@ -31,6 +31,14 @@ type
       construction - the five duplicate AddField calls - could sit on main with
       a green gate. Constructing it is the whole test. }
     procedure TestTheFormCanBeConstructed;
+    { The provider TYPE comes first and decides the rest: a fixed vendor fills
+      in its name and base URL read-only; OpenAI Compatible leaves them to the
+      operator. }
+    procedure TestProviderTypeIsTheFirstField;
+    procedure TestAFixedProviderLocksNameAndBaseUrl;
+    procedure TestOpenAICompatibleLeavesNameAndBaseUrlEditable;
+    procedure TestTheFormHasNoModelField;
+    procedure TestFormLabelsAndTitleAreTitleCase;
   end;
 
 implementation
@@ -58,6 +66,16 @@ function TProviderDialogTest.ItemsOf(
   const ARows: TProviderRowArray): TProviderListItemArray;
 begin
   Result := ProviderListItems(ARows, AnyAdapter);
+end;
+
+{ A ctrl+<char> key event, the chord the provider form uses to cycle its pick. }
+function CtrlKey(const ACh: string): TInputEvent;
+begin
+  Result := Default(TInputEvent);
+  Result.Kind := ikKey;
+  Result.Key.Kind := kkChar;
+  Result.Key.Ch := UnicodeString(ACh);
+  Result.Key.Mods := [moCtrl];
 end;
 
 procedure TProviderDialogTest.TestSummaryNamesSlugAndModel;
@@ -170,6 +188,140 @@ begin
   try
     Form := TProviderForm.Create(DarkTheme, Keys, False);
     AssertTrue('constructed without raising', Form <> nil);
+  finally
+    Form.Free;
+  end;
+end;
+
+procedure TProviderDialogTest.TestProviderTypeIsTheFirstField;
+var
+  Form: TProviderForm;
+  Keys: TStringArray;
+begin
+  SetLength(Keys, 3);
+  Keys[0] := 'fireworks';
+  Keys[1] := 'openrouter';
+  Keys[2] := 'openai';
+  Form := TProviderForm.Create(DarkTheme, Keys, False);
+  try
+    { The pick is registered first, so it is the first field the operator sees
+      and the first tab stop. Everything below depends on what it holds. }
+    AssertTrue('the type pick is field 0',
+      Form.Form.FieldAt(0) is TPickField);
+    AssertEquals('the pick is keyed by the slug', 'provider',
+      Form.Form.FieldAt(0).FieldName);
+    AssertEquals('three provider types offered', 3,
+      TPickField(Form.Form.FieldAt(0)).ItemCount);
+    AssertEquals('the pick shows a display name, not the slug',
+      'Fireworks.ai', TPickField(Form.Form.FieldAt(0)).SelectedLabel);
+    AssertEquals('while the value is the slug', 'fireworks',
+      TPickField(Form.Form.FieldAt(0)).Value);
+  finally
+    Form.Free;
+  end;
+end;
+
+procedure TProviderDialogTest.TestAFixedProviderLocksNameAndBaseUrl;
+var
+  Form: TProviderForm;
+  Keys: TStringArray;
+begin
+  SetLength(Keys, 2);
+  Keys[0] := 'fireworks';
+  Keys[1] := 'openrouter';
+  Form := TProviderForm.Create(DarkTheme, Keys, False);
+  try
+    { Fireworks is a fixed connection: its name and base URL are facts, filled
+      in and read-only, leaving only the API key to type. }
+    AssertTrue('name is filled from the provider',
+      Pos('Fireworks', Form.Form.ValueOf('name')) > 0);
+    AssertTrue('name is read-only', Form.Form.FieldNamed('name').ReadOnly);
+    AssertTrue('base URL is read-only',
+      Form.Form.FieldNamed('endpoint').ReadOnly);
+    AssertTrue('base URL is the vendor default',
+      Pos('api.fireworks.ai', Form.Form.ValueOf('endpoint')) > 0);
+    AssertFalse('the API key is editable',
+      Form.Form.FieldNamed('secret').ReadOnly);
+
+    { Switching the pick with ctrl+r refills the known fields: OpenRouter's own
+      name and endpoint, still read-only. }
+    Form.HandleEvent(CtrlKey('r'));
+    AssertEquals('the pick changed', 'openrouter',
+      Form.Form.FieldNamed('provider').Value);
+    AssertEquals('name follows the vendor', 'OpenRouter',
+      Form.Form.ValueOf('name'));
+    AssertTrue('its base URL too',
+      Pos('openrouter.ai', Form.Form.ValueOf('endpoint')) > 0);
+    AssertTrue('and both stay read-only', Form.Form.FieldNamed('name').ReadOnly
+      and Form.Form.FieldNamed('endpoint').ReadOnly);
+  finally
+    Form.Free;
+  end;
+end;
+
+procedure TProviderDialogTest.TestOpenAICompatibleLeavesNameAndBaseUrlEditable;
+var
+  Form: TProviderForm;
+  Keys: TStringArray;
+begin
+  SetLength(Keys, 2);
+  Keys[0] := 'fireworks';
+  Keys[1] := 'openai';
+  Form := TProviderForm.Create(DarkTheme, Keys, False);
+  try
+    { OpenAI Compatible is the operator's own endpoint: the pick unlocks the
+      name and base URL, and clears the Fireworks values it had filled in. }
+    Form.HandleEvent(CtrlKey('r'));
+    AssertEquals('the pick is the compatible type', 'openai',
+      Form.Form.FieldNamed('provider').Value);
+    AssertFalse('name is editable', Form.Form.FieldNamed('name').ReadOnly);
+    AssertFalse('base URL is editable',
+      Form.Form.FieldNamed('endpoint').ReadOnly);
+    AssertEquals('the previous vendor name was cleared', '',
+      Form.Form.ValueOf('name'));
+    AssertEquals('and its base URL too', '', Form.Form.ValueOf('endpoint'));
+  finally
+    Form.Free;
+  end;
+end;
+
+procedure TProviderDialogTest.TestTheFormHasNoModelField;
+var
+  Form: TProviderForm;
+  Keys: TStringArray;
+begin
+  SetLength(Keys, 1);
+  Keys[0] := 'fireworks';
+  Form := TProviderForm.Create(DarkTheme, Keys, False);
+  try
+    { A model belongs to an agent, not to a connection - so there is NO model
+      field on the provider form. }
+    AssertTrue('no model field', Form.Form.FieldNamed('model') = nil);
+    AssertEquals('the four fields are provider, name, endpoint, secret', 4,
+      Form.Form.FieldCount);
+  finally
+    Form.Free;
+  end;
+end;
+
+procedure TProviderDialogTest.TestFormLabelsAndTitleAreTitleCase;
+var
+  Form: TProviderForm;
+  Keys: TStringArray;
+begin
+  SetLength(Keys, 1);
+  Keys[0] := 'fireworks';
+  Form := TProviderForm.Create(DarkTheme, Keys, False);
+  try
+    AssertEquals('Title Case title', 'Add Provider', Form.Title);
+    AssertEquals('Title Case name label', 'Name',
+      Form.Form.FieldNamed('name').LabelText);
+    AssertEquals('base URL label', 'Base URL',
+      Form.Form.FieldNamed('endpoint').LabelText);
+    AssertTrue('API Key label starts uppercase',
+      Pos('API Key', Form.Form.FieldNamed('secret').LabelText) = 1);
+    AssertTrue('Provider label starts uppercase',
+      Pos('Provider', Form.Form.FieldNamed('provider').LabelText) = 1);
   finally
     Form.Free;
   end;
