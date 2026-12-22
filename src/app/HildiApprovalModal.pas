@@ -46,6 +46,13 @@ uses
 type
   TApprovalChoiceEvent = procedure(const AChoice: TApprovalChoice) of object;
 
+  { The three things the operator chooses, as TAB-CYCLED SECTIONS. Tab moves
+    between them in order; the arrows act WITHIN the focused section:
+      Options  Up/Down pick an option (or a digit)
+      Scope    Left/Right change the persistence scope (or g/w/s)
+      Actions  Left/Right move between the footer's accept/deny, Enter fires it }
+  TApprovalSection = (secOptions, secScope, secActions);
+
   { One display row of the ask's script: the wrapped text and the part of it
     that falls inside the focus span (1-based within Text; HiLen 0 = outside). }
   TScriptRow = record
@@ -63,6 +70,10 @@ type
     FChoice: TApprovalChoice;
     FOnChoose: TApprovalChoiceEvent;
     FHover: Integer;
+    { The section Tab is on, and which footer CTA is picked inside secActions
+      (0 = accept, 1 = deny). }
+    FSection: TApprovalSection;
+    FAction: Integer;
     { The script laid out for the current width, the row holding the focus, and
       the first row shown. Empty when the ask has no script (older producer). }
     FScriptRows: TScriptRowArray;
@@ -99,7 +110,12 @@ type
     function RowAt(AX, AY: Integer): Integer;
     procedure Choose(AIndex: Integer);
     procedure Deny;
-    procedure CycleScope;
+    { The section ring: Tab cycles Options -> Scope -> Actions; the arrows act
+      within the focused section. }
+    procedure StepSection(AForward: Boolean);
+    procedure StepScope(ADelta: Integer);
+    procedure SyncFooterFocus;
+    procedure AcceptOrDeny;
   public
     constructor Create(const AAsk: TApprovalAsk); overload;
     constructor Create(const AAsk: TApprovalAsk;
@@ -414,7 +430,9 @@ end;
 
 function ScopeKeys: UnicodeString;
 begin
-  Result := 'tab / g w s';
+  { The scope section is entered with Tab and changed with the horizontal
+    arrows; g/w/s still set a scope directly from anywhere. }
+  Result := '← → / g w s';
 end;
 
 function FooterKeys: UnicodeString;
@@ -594,6 +612,8 @@ begin
   FScope := asWorkspace;
   FAnswered := False;
   FHover := HoverNone;
+  FSection := secOptions;
+  FAction := 0;
   SetTitle('Approval needed');
   SetFooter('enter accept   esc deny');
 end;
@@ -608,6 +628,8 @@ begin
   FSelected := 0;
   FAnswered := False;
   FHover := HoverNone;
+  FSection := secOptions;
+  FAction := 0;
   FScroll := 0;
   FBodyScroll := 0;
   FScriptRows := nil;
@@ -952,11 +974,15 @@ begin
         Text(ContentL, Y, '→ ', MutedAttr);
     end;
 
-    { Scope line. }
+    { Scope line. The focused section is visible: with Tab on Scope the label
+      brightens from muted to normal text (same columns, so nothing shifts). }
     Y := BodyTop + ScopeRow - FBodyScroll;
     if (Y >= BodyTop) and (Y < BodyBottom) then
     begin
-      Text(ContentL, Y, 'scope: ', MutedAttr);
+      if FSection = secScope then
+        Text(ContentL, Y, 'scope: ', NormalAttr)
+      else
+        Text(ContentL, Y, 'scope: ', MutedAttr);
       Text(ContentL + 7, Y, UnicodeString(ScopeName(FScope)), ActiveAttr);
       Text(ContentR - StringWidth(ScopeKeys) + 1, Y, ScopeKeys, MutedAttr);
     end;
@@ -994,16 +1020,64 @@ begin
   Choose(-1);
 end;
 
-procedure TApprovalModal.CycleScope;
+{ --- the section ring ---------------------------------------------------- }
+
+{ Hand the footer highlight to the CTA the Actions section is on, or clear it
+  when Tab is on Options or Scope. }
+procedure TApprovalModal.SyncFooterFocus;
 begin
-  case FScope of
-    asWorkspace:
-      FScope := asSession;
-    asSession:
-      FScope := asGlobal;
+  if FSection = secActions then
+    FooterFocusIndex := FAction + 1
   else
-    FScope := asWorkspace;
+    FooterFocusIndex := 0;
+end;
+
+procedure TApprovalModal.StepSection(AForward: Boolean);
+begin
+  if AForward then
+  begin
+    case FSection of
+      secOptions: FSection := secScope;
+      secScope: FSection := secActions;
+    else
+      FSection := secOptions;
+    end;
+  end
+  else
+  begin
+    case FSection of
+      secOptions: FSection := secActions;
+      secScope: FSection := secOptions;
+    else
+      FSection := secScope;
+    end;
   end;
+  SyncFooterFocus;
+end;
+
+{ The scope cycles through the three persistence scopes. ADelta +1 walks the
+  list in its declared order (global, workspace, session) - Left/Right flip. }
+procedure TApprovalModal.StepScope(ADelta: Integer);
+var
+  N: Integer;
+begin
+  N := Ord(High(TApprovalScope)) + 1;
+  FScope := TApprovalScope((Ord(FScope) + ADelta + N) mod N);
+end;
+
+{ Enter in the Actions section fires the highlighted CTA - what a click on it
+  does. Outside Actions, Enter accepts the highlighted option as before. }
+procedure TApprovalModal.AcceptOrDeny;
+begin
+  if FAction = 0 then
+  begin
+    if Length(FAsk.Options) = 0 then
+      Deny
+    else
+      Choose(FSelected);
+  end
+  else
+    Deny;
 end;
 
 function TApprovalModal.HandleEvent(const E: TInputEvent): Boolean;
@@ -1076,16 +1150,51 @@ begin
   if E.Kind <> ikKey then
     Exit(False);
   case E.Key.Kind of
-    kkUp, kkLeft:
+    kkTab:
       begin
-        if FSelected > 0 then
+        { The three sections, cycled: Options -> Scope -> Actions. Shift+Tab
+          walks back. The arrows below act WITHIN the focused section. }
+        StepSection(not (moShift in E.Key.Mods));
+        Exit(True);
+      end;
+    kkUp:
+      begin
+        { Within Options the vertical arrows pick an option. }
+        if (FSection = secOptions) and (FSelected > 0) then
           Dec(FSelected);
         Exit(True);
       end;
-    kkDown, kkRight:
+    kkDown:
       begin
-        if FSelected < Length(FAsk.Options) - 1 then
+        if (FSection = secOptions) and
+           (FSelected < Length(FAsk.Options) - 1) then
           Inc(FSelected);
+        Exit(True);
+      end;
+    kkLeft:
+      begin
+        { Within Scope the horizontal arrows flip the scope; within Actions
+          they move between accept and deny. }
+        if FSection = secScope then
+          StepScope(-1)
+        else if FSection = secActions then
+        begin
+          if FAction > 0 then
+            Dec(FAction);
+          SyncFooterFocus;
+        end;
+        Exit(True);
+      end;
+    kkRight:
+      begin
+        if FSection = secScope then
+          StepScope(1)
+        else if FSection = secActions then
+        begin
+          if FAction < 1 then
+            Inc(FAction);
+          SyncFooterFocus;
+        end;
         Exit(True);
       end;
     kkPageUp:
@@ -1108,7 +1217,11 @@ begin
       end;
     kkEnter:
       begin
-        if Length(FAsk.Options) = 0 then
+        { In the Actions section Enter fires the highlighted footer CTA (accept
+          or deny). Elsewhere it accepts the highlighted option, as always. }
+        if FSection = secActions then
+          AcceptOrDeny
+        else if Length(FAsk.Options) = 0 then
           Deny
         else
           Choose(FSelected);
@@ -1119,13 +1232,9 @@ begin
         Deny;
         Exit(True);
       end;
-    kkTab:
-      begin
-        CycleScope;
-        Exit(True);
-      end;
     kkChar:
       begin
+        { g/w/s still pick a scope directly, in any section. }
         if E.Key.Ch = 'g' then
         begin
           FScope := asGlobal;

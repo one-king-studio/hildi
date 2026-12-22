@@ -65,7 +65,7 @@ type
     procedure TestNumberSelectsWithoutAccepting;
     procedure TestEscapeDenies;
     procedure TestScopeKeyIsUsed;
-    procedure TestTabCyclesScope;
+    procedure TestTabCyclesSections;
     procedure TestZeroOptionAskDeniesSafely;
     procedure TestAnsweredIgnoresFurtherInput;
   end;
@@ -380,7 +380,7 @@ begin
     AssertTrue('option key is dim',
       sfDim in Surface.CellAt(36, 6).Attr.Style);
     AssertTrue('scope keys are right aligned and dim',
-      (Surface.CellAt(26, 9).Ch = 't') and
+      (Ord(Surface.CellAt(26, 9).Ch[1]) = $2190) and
       (sfDim in Surface.CellAt(26, 9).Attr.Style));
   finally
     Modal.Free;
@@ -401,7 +401,7 @@ begin
     AssertTrue('scope line',
       Pos('scope: workspace', Surface.RowText(9, 0, 40)) > 0);
     AssertTrue('scope keys',
-      Pos('tab / g w s', Surface.RowText(9, 0, 40)) > 0);
+      Pos('← → / g w s', Surface.RowText(9, 0, 40)) > 0);
     AssertTrue('footer accept', Pos('enter accept', Surface.RowText(11, 0, 40)) > 0);
     AssertTrue('footer deny', Pos('esc deny', Surface.RowText(11, 0, 40)) > 0);
   finally
@@ -814,27 +814,54 @@ begin
   end;
 end;
 
-procedure TApprovalModalTest.TestTabCyclesScope;
+procedure TApprovalModalTest.TestTabCyclesSections;
 var
   Modal: TApprovalModal;
 begin
-  Modal := TApprovalModal.Create(MakeAsk(1));
+  { Tab moves between the three sections: options, then scope, then actions.
+    Shift+Tab comes back. The arrows act within whichever section is focused. }
+  Modal := TApprovalModal.Create(MakeAsk(2));
   try
     Modal.OnChoose := FRecorder.OnChoose;
+    { Start on Options. Tab -> Scope: Left/Right flips the scope. }
     Modal.HandleEvent(Key(kkTab));
+    Modal.HandleEvent(Key(kkRight));
+    { Accept from Scope: Enter still accepts the highlighted option, with the
+      scope the arrows have set. }
     Modal.HandleEvent(Key(kkEnter));
-    AssertEquals('tab -> session', Ord(asSession), Ord(FRecorder.Last.Scope));
+    AssertEquals('one choice', 1, FRecorder.Count);
+    AssertEquals('right in scope -> session', Ord(asSession),
+      Ord(FRecorder.Last.Scope));
   finally
     Modal.Free;
+    FRecorder.Count := 0;
   end;
 
-  Modal := TApprovalModal.Create(MakeAsk(1));
+  { Tab -> Actions: Right picks deny, Enter fires it. }
+  Modal := TApprovalModal.Create(MakeAsk(2));
   try
     Modal.OnChoose := FRecorder.OnChoose;
     Modal.HandleEvent(Key(kkTab));
     Modal.HandleEvent(Key(kkTab));
+    Modal.HandleEvent(Key(kkRight));
     Modal.HandleEvent(Key(kkEnter));
-    AssertEquals('tab tab -> global', Ord(asGlobal), Ord(FRecorder.Last.Scope));
+    AssertEquals('deny fired', 1, FRecorder.Count);
+    AssertFalse('denied', FRecorder.Last.Allowed);
+  finally
+    Modal.Free;
+    FRecorder.Count := 0;
+  end;
+
+  { Actions section, left moves back to accept; Enter accepts the option. }
+  Modal := TApprovalModal.Create(MakeAsk(2));
+  try
+    Modal.OnChoose := FRecorder.OnChoose;
+    Modal.HandleEvent(Key(kkTab));
+    Modal.HandleEvent(Key(kkTab));      { now in Actions (accept) }
+    Modal.HandleEvent(Key(kkEnter));
+    AssertEquals('accept fired', 1, FRecorder.Count);
+    AssertTrue('allowed', FRecorder.Last.Allowed);
+    AssertEquals('the highlighted option', 'opt1', FRecorder.Last.OptionKey);
   finally
     Modal.Free;
   end;
