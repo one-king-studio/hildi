@@ -25,6 +25,7 @@ working in its area, not after.
 | Touch platform- or OS-conditional code | `docs/guidelines/platform-support.md` |
 | Hit an FPC/unicode/unit-reuse trap | `docs/guidelines/fpc-gotchas.md` |
 | Change a widget, layout, or the event loop | `docs/guidelines/tui-rendering.md` |
+| Add a dialog, a focusable field, or a keybinding | `docs/guidelines/tui-interaction.md` |
 | Consider Windows | `docs/guidelines/windows-portability.md` |
 | Decide whether to build something at all | `docs/guidelines/ponytail.md` |
 | Add a feature to `src/`, or decide where code goes | `docs/design/modularity.md` |
